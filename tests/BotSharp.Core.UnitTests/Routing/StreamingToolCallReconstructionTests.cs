@@ -12,27 +12,11 @@ namespace BotSharp.Core.UnitTests.Routing;
 /// branch logs its calls under <c>#if DEBUG</c>, so a Release deployment that uses it shows
 /// nothing at all.
 /// </summary>
-/// <remarks>
-/// Why reassembly is guesswork in the first place: <see cref="StreamingChatToolCallUpdate"/> in
-/// the OpenAI SDK exposes only FunctionArgumentsUpdate, FunctionName, Kind and ToolCallId. There
-/// is no public index, so which call a fragment belongs to has to be inferred -- an update
-/// carrying a tool call id different from the one in progress starts a new call, and everything
-/// after it belongs to that one.
-/// <para>
-/// The case these exist for: two calls in one reply. Appending every fragment to a single string,
-/// as this did originally, is invisible while a reply asks for one tool and produces a single
-/// malformed argument blob the moment it asks for two.
-/// </para>
-/// </remarks>
 public class StreamingToolCallReconstructionTests
 {
-    /// <summary>
-    /// One streamed fragment. Null <paramref name="id"/> means the update continues the call in
-    /// progress, which is how the SDK reports every fragment after the first of a call.
-    /// </summary>
-    private static StreamingChatToolCallUpdate Update(string? id = null, string? name = null, string? args = null)
+    private static StreamingChatToolCallUpdate Update(int index = 0, string? id = null, string? name = null, string? args = null)
         => OpenAIChatModelFactory.StreamingChatToolCallUpdate(
-            index: 0,
+            index: index,
             toolCallId: id!,
             kind: ChatToolCallKind.Function,
             functionName: name!,
@@ -65,9 +49,9 @@ public class StreamingToolCallReconstructionTests
         var calls = ChatCompletionProvider.ReconstructToolCalls(
         [
             Update(id: "call_1", name: "get_weather", args: "{\"city\":"),
+            Update(1, id: "call_2", name: "get_time", args: "{\"zone\":"),
             Update(args: "\"Chicago\"}"),
-            Update(id: "call_2", name: "get_time", args: "{\"zone\":"),
-            Update(args: "\"CST\"}")
+            Update(1, args: "\"CST\"}")
         ]);
 
         Assert.Equal(2, calls.Count);
@@ -79,8 +63,7 @@ public class StreamingToolCallReconstructionTests
 
     /// <summary>
     /// A reply really does ask for the same tool more than once -- production shows models doing
-    /// it with up to four copies of one name in a single reply. The id is the only thing telling
-    /// those apart, so grouping must not fall back to the name.
+    /// it with up to four copies of one name in a single reply. Each index identifies a separate call.
     /// </summary>
     [Fact]
     public void Reconstruct_SeparatesTwoCallsOfTheSameTool()
@@ -88,7 +71,7 @@ public class StreamingToolCallReconstructionTests
         var calls = ChatCompletionProvider.ReconstructToolCalls(
         [
             Update(id: "call_1", name: "process_wo_avoidance", args: "{\"key_words\":\"toilet leak\"}"),
-            Update(id: "call_2", name: "process_wo_avoidance", args: "{\"key_words\":\"roof repair\"}")
+            Update(1, id: "call_2", name: "process_wo_avoidance", args: "{\"key_words\":\"roof repair\"}")
         ]);
 
         Assert.Equal(2, calls.Count);
@@ -183,8 +166,8 @@ public class StreamingToolCallReconstructionTests
         var calls = ChatCompletionProvider.ReconstructToolCalls(
         [
             Update(id: "call_1", name: "a", args: "{}"),
-            Update(id: "call_2", name: "b", args: "{}"),
-            Update(id: "call_3", name: "c", args: "{}")
+            Update(1, id: "call_2", name: "b", args: "{}"),
+            Update(2, id: "call_3", name: "c", args: "{}")
         ]);
 
         Assert.Equal(["a", "b", "c"], calls.Select(x => x.FunctionName));
@@ -201,7 +184,7 @@ public class StreamingToolCallReconstructionTests
         var calls = ChatCompletionProvider.ReconstructToolCalls(
         [
             Update(id: "call_1", name: "get_weather", args: "{\"city\":\"Chicago\"}"),
-            Update(id: "call_2", name: "get_time", args: "{\"zone\":\"CST\"}")
+            Update(1, id: "call_2", name: "get_time", args: "{\"zone\":\"CST\"}")
         ]);
 
         Assert.Equal(2, calls.Count);
