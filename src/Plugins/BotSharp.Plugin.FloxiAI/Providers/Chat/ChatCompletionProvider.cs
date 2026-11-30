@@ -434,7 +434,15 @@ public class ChatCompletionProvider : IChatCompletion
         // to the server default a thinking model spends the output budget on reasoning_content and
         // returns empty content. Sent explicitly so the default is an answer rather than a deliberation;
         // a caller that wants the reasoning turns it back on through conversation state.
-        if (!IsThinkingEnabled(state))
+        // An explicit effort level is forwarded as the OpenAI-compatible field instead; the floxi hub
+        // daemon translates it into the thinking budget and enable_thinking for whichever backend serves
+        // the model, so the default above is only sent when no level was asked for.
+        var reasoningEffort = ResolveReasoningEffort(state, agent, settings);
+        if (reasoningEffort != null)
+        {
+            payload["reasoning_effort"] = reasoningEffort;
+        }
+        else if (!IsThinkingEnabled(state))
         {
             payload["chat_template_kwargs"] = new JsonObject { ["enable_thinking"] = false };
         }
@@ -451,6 +459,32 @@ public class ChatCompletionProvider : IChatCompletion
     private static bool IsThinkingEnabled(IConversationStateService state)
     {
         return state.IsTrue(FloxiAiConstants.EnableThinkingState);
+    }
+
+    /// <summary>
+    /// Same precedence as the OpenAI provider: conversation state, then the agent's own level when it
+    /// targets this model, then the model's configured default. Empty or "disable" means no level.
+    /// </summary>
+    private string? ResolveReasoningEffort(IConversationStateService state, Agent agent, LlmModelSetting? settings)
+    {
+        var level = state.GetState(LlmStateConst.REASONING_EFFORT_LEVEL);
+
+        if (string.IsNullOrWhiteSpace(level) && _model == agent?.LlmConfig?.Model)
+        {
+            level = agent?.LlmConfig?.ReasoningEffortLevel;
+        }
+
+        if (string.IsNullOrWhiteSpace(level))
+        {
+            level = settings?.Reasoning?.EffortLevel;
+        }
+
+        if (string.IsNullOrWhiteSpace(level) || level.IsEqualTo("disable"))
+        {
+            return null;
+        }
+
+        return level.Trim().ToLowerInvariant();
     }
 
     private static JsonObject TextMessage(string role, string content)
