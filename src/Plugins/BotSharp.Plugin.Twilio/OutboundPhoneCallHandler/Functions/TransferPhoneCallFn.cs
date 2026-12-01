@@ -57,6 +57,14 @@ public class TransferPhoneCallFn : IFunctionCallback
             if (!string.IsNullOrEmpty(initAudioFile))
             {
                 processUrl += $"&init-audio-file={initAudioFile}";
+
+                // The caller hears this as audio, so keep it in the dialogs too. Save it before the redirect,
+                // which closes the stream and disposes this scope.
+                var storage = _services.GetRequiredService<IConversationStorage>();
+                await storage.Append(conversationId, new RoleDialogModel(AgentRole.Assistant, args.TransitionMessage)
+                {
+                    CurrentAgentId = message.CurrentAgentId
+                });
             }
         }
 
