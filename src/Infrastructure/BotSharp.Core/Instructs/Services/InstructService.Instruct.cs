@@ -56,23 +56,17 @@ public partial class InstructService
     private async Task<Agent> BuildInnerAgent(InstructOptions? options)
     {
         Agent? agent = null;
-        AgentLlmConfig? llmConfig = null;
         string? instruction = null;
-        
+        var agentService = _services.GetRequiredService<IAgentService>();
+
         if (!string.IsNullOrWhiteSpace(options?.AgentId))
         {
-            var agentService = _services.GetRequiredService<IAgentService>();
             agent = await agentService.GetAgent(options.AgentId);
-            
+
             if (!string.IsNullOrWhiteSpace(options?.TemplateName))
             {
                 var template = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(options.TemplateName));
                 instruction = BuildInstruction(template?.Content ?? string.Empty, options?.Data ?? []);
-                var templateLlmConfig = template?.LlmConfig;
-                if (templateLlmConfig?.IsValid == true)
-                {
-                    llmConfig = new AgentLlmConfig(templateLlmConfig);
-                }
             }
         }
 
@@ -81,7 +75,7 @@ public partial class InstructService
             Id = agent?.Id ?? Guid.Empty.ToString(),
             Name = agent?.Name ?? "Unknown",
             Instruction = instruction,
-            LlmConfig = llmConfig ?? agent?.LlmConfig ?? new()
+            LlmConfig = agentService.ResolveLlmConfigFromAgent(agent, options?.TemplateName, options?.Provider, options?.Model)
         };
     }
 
@@ -96,10 +90,7 @@ public partial class InstructService
     {
         var settingService = _services.GetRequiredService<ISettingService>();
         var dialogs = await BuildDialogs(text, options);
-        var agentSettings = _services.GetRequiredService<AgentSettings>();
-        var provider = options?.Provider ?? agent?.LlmConfig?.Provider ?? agentSettings.LlmConfig.Provider;
-        var model = options?.Model ?? agent?.LlmConfig?.Model ?? agentSettings.LlmConfig.Model;
-        var completion = CompletionProvider.GetChatCompletion(_services, provider: provider, model: model);
+        var completion = CompletionProvider.GetChatCompletion(_services, provider: agent.LlmConfig.Provider, model: agent.LlmConfig.Model);
         return await completion.GetChatCompletions(agent, dialogs);
     }
 

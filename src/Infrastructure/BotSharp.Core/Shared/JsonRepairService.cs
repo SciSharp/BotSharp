@@ -84,7 +84,7 @@ public class JsonRepairService : IJsonRepairService
         var agentService = _services.GetRequiredService<IAgentService>();
         var agent = await agentService.GetAgent(agentId);
         
-        var template = agent?.Templates?.FirstOrDefault(x => x.Name == templateName)?.Content;
+        var template = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(templateName))?.Content;
         if (string.IsNullOrEmpty(template))
         {
             _logger.LogWarning($"Template '{templateName}' cannot be found in agent '{agent?.Name ?? agentId}'");
@@ -99,16 +99,21 @@ public class JsonRepairService : IJsonRepairService
 
         try
         {
-            var agentSettings = _services.GetRequiredService<AgentSettings>();
+            var llmConfig = agentService.ResolveLlmConfigFromAgent(agent, templateName, options?.Provider, options?.Model);
+            // Only the caller's own limits apply: the agent's are set for its chat use, and a repaired json
+            // must not be cut off by them (e.g. the default agent's 4096 max output tokens)
+            llmConfig.MaxOutputTokens = options?.MaxOutputTokens;
+            llmConfig.ReasoningEffortLevel = options?.ReasoningEffortLevel;
             var completion = CompletionProvider.GetChatCompletion(_services,
-                        provider: options?.Provider ?? agent?.LlmConfig?.Provider ?? agentSettings.LlmConfig.Provider,
-                        model: options?.Model ?? agent?.LlmConfig?.Model ?? agentSettings.LlmConfig.Model);
+                        provider: llmConfig.Provider,
+                        model: llmConfig.Model);
 
             var innerAgent = new Agent
             {
                 Id = Guid.Empty.ToString(),
                 Name = "JsonRepair",
-                Instruction = "You are a JSON repair expert."
+                Instruction = "You are a JSON repair expert.",
+                LlmConfig = llmConfig
             };
 
             var dialogs = new List<RoleDialogModel>

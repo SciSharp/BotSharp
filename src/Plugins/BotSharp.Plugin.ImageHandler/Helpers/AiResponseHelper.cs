@@ -10,11 +10,12 @@ internal static class AiResponseHelper
                    $"inform user that you have completed the required image: {description}";
 
         var settingService = services.GetRequiredService<ISettingService>();
-        var agentSettings = services.GetRequiredService<AgentSettings>();
-        var provider = agent?.LlmConfig?.Provider ?? agentSettings.LlmConfig.Provider;
-        var model = agent?.LlmConfig?.Model ?? agentSettings.LlmConfig.Model;
-        var completion = CompletionProvider.GetChatCompletion(services, provider: provider, model: model);
-        var response = await completion.GetChatCompletions(agent, [new RoleDialogModel(AgentRole.User, text)]);
+        var llmConfig = services.GetRequiredService<IAgentService>().ResolveLlmConfigFromAgent(agent);
+        var completion = CompletionProvider.GetChatCompletion(services, provider: llmConfig.Provider, model: llmConfig.Model);
+        // The provider reads the generation settings from the agent: give it the resolved ones on a copy, not the cached agent
+        var replyAgent = agent.ShallowCopy();
+        replyAgent.LlmConfig = llmConfig;
+        var response = await completion.GetChatCompletions(replyAgent, [new RoleDialogModel(AgentRole.User, text)]);
         return response.Content.IfNullOrEmptyAs(GetDefaultResponse(files)) ?? string.Empty;
     }
 

@@ -13,6 +13,6 @@
     "provider": "openai",
     "model": "gpt-6-luna",
     "max_recursion_depth": 3,
-    "reasoning_effort_level": "minimal"
+    "reasoning_effort_level": "none"
   }
 }

@@ -538,7 +538,9 @@ public partial class ChatCompletionProvider
                     }
                     catch (Exception ex)
                     {
+                        // Fail the request instead of skipping the file, so the model never answers about a file it did not get
                         _logger.LogWarning(ex, $"Failed to download FileUrl for chat file part (url: {file.FileUrl}).");
+                        throw;
                     }
                 }
             }

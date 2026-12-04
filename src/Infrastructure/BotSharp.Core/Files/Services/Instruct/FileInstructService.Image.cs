@@ -16,12 +16,14 @@ public partial class FileInstructService
         var instruction = await RenderAgentTemplate(innerAgentId, options?.TemplateName, options?.Data);
         text = RenderText(text, options?.Data);
 
-        var agentSettings = _services.GetRequiredService<AgentSettings>();
-        var completion = CompletionProvider.GetChatCompletion(_services, provider: options?.Provider ?? agentSettings.LlmConfig.Provider, model: options?.Model ?? agentSettings.LlmConfig.Model, multiModal: true);
+        var llmConfig = await _services.GetRequiredService<IAgentService>()
+            .ResolveLlmConfig(options?.AgentId, options?.TemplateName, options?.Provider, options?.Model);
+        var completion = CompletionProvider.GetChatCompletion(_services, provider: llmConfig.Provider, model: llmConfig.Model, multiModal: true);
         var message = await completion.GetChatCompletions(new Agent()
         {
             Id = innerAgentId,
-            Instruction = instruction
+            Instruction = instruction,
+            LlmConfig = llmConfig
         }, new List<RoleDialogModel>
         {
             new RoleDialogModel(AgentRole.User, text)

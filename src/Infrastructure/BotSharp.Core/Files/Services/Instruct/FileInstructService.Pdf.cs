@@ -3,6 +3,7 @@ using BotSharp.Abstraction.Instructs;
 using BotSharp.Abstraction.Instructs.Models;
 using BotSharp.Abstraction.Instructs.Options;
 using BotSharp.Abstraction.MLTasks;
+using System.IO;
 
 namespace BotSharp.Core.Files.Services;
 
@@ -23,12 +24,10 @@ public partial class FileInstructService
 
         try
         {
-            var agentSettings = _services.GetRequiredService<AgentSettings>();
-            var provider = options?.Provider ?? agentSettings.LlmConfig.Provider;
-            var model = options?.Model ?? agentSettings.LlmConfig.Model;
-
-            var pdfFiles = await DownloadAndSaveFiles(sessionDir, files);
-            var targetFiles = pdfFiles;
+            var llmConfig = await _services.GetRequiredService<IAgentService>()
+                .ResolveLlmConfig(options?.AgentId, options?.TemplateName, options?.Provider, options?.Model);
+            var provider = llmConfig.Provider;
+            var model = llmConfig.Model;
 
             var settingsService = _services.GetRequiredService<ILlmProviderService>();
             var modelSettings = settingsService.GetSetting(provider, model);
@@ -40,7 +39,32 @@ public partial class FileInstructService
                 converter = GetImageConverter(fileCoreSettings?.ImageConverter?.Provider);
             }
 
-            targetFiles = await ConvertPdfToImages(converter, pdfFiles);
+            List<BotSharpFile> targetFiles;
+            if (converter == null)
+            {
+                // Pass the pdf through as-is, so the provider reads the file data or fetches the url itself.
+                // Files without data or url are dropped, so the model never answers without the pdf.
+                targetFiles = files.Where(x => !string.IsNullOrEmpty(x.FileData) || !string.IsNullOrEmpty(x.FileUrl))
+                    .Select(x => new BotSharpFile
+                    {
+                        // One source per file: the url wins over the data, as when the pdf was downloaded here
+                        FileUrl = x.FileUrl,
+                        FileData = string.IsNullOrEmpty(x.FileUrl) ? x.FileData : null,
+                        // The provider infers the type from the url, which may have no extension
+                        ContentType = x.ContentType.IfNullOrEmptyAs(MediaTypeNames.Application.Pdf),
+                        // The provider sends "{FileName}.{FileExtension}", so split an extension already in the name
+                        FileName = Path.GetFileNameWithoutExtension(x.FileName).IfNullOrEmptyAs("file"),
+                        FileExtension = x.FileExtension.IfNullOrEmptyAs(Path.GetExtension(x.FileName)?.TrimStart('.')).IfNullOrEmptyAs("pdf")
+                    }).ToList();
+            }
+            else
+            {
+                // Only the image converter needs local pdf files
+                var pdfFiles = await DownloadAndSaveFiles(sessionDir, files);
+                var images = await ConvertPdfToImages(converter, pdfFiles);
+                targetFiles = images.Select(x => new BotSharpFile { FileStorageUrl = x }).ToList();
+            }
+
             if (targetFiles.IsNullOrEmpty())
             {
                 return content;
@@ -55,12 +79,13 @@ public partial class FileInstructService
             var message = await completion.GetChatCompletions(new Agent()
             {
                 Id = innerAgentId,
-                Instruction = instruction
+                Instruction = instruction,
+                LlmConfig = llmConfig
             }, new List<RoleDialogModel>
             {
                 new RoleDialogModel(AgentRole.User, text)
                 {
-                    Files = targetFiles.Select(x => new BotSharpFile { FileStorageUrl = x }).ToList()
+                    Files = targetFiles
                 }
             });
 
