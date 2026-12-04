@@ -5,18 +5,22 @@ namespace BotSharp.Core.Agents.Services;
 public partial class AgentService
 {
     /// <inheritdoc/>
-    public async Task<AgentLlmConfig> ResolveLlmConfig(string? agentId, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null)
+    public async Task<AgentLlmConfig> ResolveLlmConfig(string? agentId, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null, bool ignoreAgentLlmConfig = false)
     {
         var agent = !string.IsNullOrEmpty(agentId) ? await GetAgent(agentId) : null;
-        return ResolveLlmConfigFromAgent(agent, templateName, provider, model, defaultConfig);
+        return ResolveLlmConfigFromAgent(agent, templateName, provider, model, defaultConfig, ignoreAgentLlmConfig);
     }
 
     /// <inheritdoc/>
-    public AgentLlmConfig ResolveLlmConfigFromAgent(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null)
+    public AgentLlmConfig ResolveLlmConfigFromAgent(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null, bool ignoreAgentLlmConfig = false)
     {
+        // A blank provider/model (e.g. an empty field in a request body) means not set
+        provider = string.IsNullOrWhiteSpace(provider) ? null : provider;
+        model = string.IsNullOrWhiteSpace(model) ? null : model;
+
         var templateLlmConfig = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(templateName))?.LlmConfig;
         // An inherited agent config is only a copy of the global settings, so it must not shadow the caller's default
-        var agentLlmConfig = agent?.LlmConfig?.IsInherit == true ? null : agent?.LlmConfig;
+        var agentLlmConfig = ignoreAgentLlmConfig || agent?.LlmConfig?.IsInherit == true ? null : agent?.LlmConfig;
         var llmConfig = templateLlmConfig?.IsValid == true ? new AgentLlmConfig(templateLlmConfig) : agentLlmConfig;
 
         // The caller's own default (e.g. a plugin setting) wins over the global agent settings
@@ -31,7 +35,7 @@ public partial class AgentService
             }
             : _agentSettings.LlmConfig;
 
-        // Priority: provider/model arguments -> template llm_config -> agent llmConfig -> defaultConfig (when valid) -> global AgentSettings
+        // Priority: provider/model arguments -> template llm_config -> agent llmConfig (unless ignored or inherited) -> defaultConfig (when valid) -> global AgentSettings
         var resolvedProvider = provider ?? llmConfig?.Provider ?? fallback.Provider;
         var resolvedModel = model ?? llmConfig?.Model ?? fallback.Model;
 

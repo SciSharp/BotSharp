@@ -106,6 +106,33 @@ public class ResolveLlmConfigTests
     }
 
     [Fact]
+    public void Skips_the_agent_config_but_keeps_the_template_config_when_asked()
+    {
+        var defaultConfig = new CodeScriptGenerationSettings { Provider = "google-ai", Model = "gemini-model" };
+        var service = CreateService();
+
+        var withoutTemplate = service.ResolveLlmConfigFromAgent(CreateAgent(), defaultConfig: defaultConfig, ignoreAgentLlmConfig: true);
+        var withTemplate = service.ResolveLlmConfigFromAgent(
+            CreateAgent(new AgentTemplateLlmConfig { Provider = "openai", Model = "global-model", ReasoningEffortLevel = "low" }),
+            TemplateName, defaultConfig: defaultConfig, ignoreAgentLlmConfig: true);
+
+        Assert.Equal("gemini-model", withoutTemplate.Model);
+        Assert.Null(withoutTemplate.ReasoningEffortLevel);
+        Assert.Equal("global-model", withTemplate.Model);
+        Assert.Equal("low", withTemplate.ReasoningEffortLevel);
+    }
+
+    [Fact]
+    public void Treats_a_blank_provider_and_model_as_not_set()
+    {
+        var config = CreateService().ResolveLlmConfigFromAgent(CreateAgent(), provider: " ", model: "");
+
+        Assert.Equal("openai", config.Provider);
+        Assert.Equal("agent-model", config.Model);
+        Assert.Equal("agent-effort", config.ReasoningEffortLevel);
+    }
+
+    [Fact]
     public void Falls_back_to_the_global_settings_without_an_agent_or_a_valid_default_config()
     {
         var config = CreateService().ResolveLlmConfigFromAgent(null, defaultConfig: new CodeScriptGenerationSettings { Model = "gemini-model" });

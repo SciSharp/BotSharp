@@ -65,13 +65,16 @@ public interface IAgentService
     /// Fallback: provider/model arguments -> template llm_config -> agent llmConfig (skipped when inherited) -> defaultConfig (when valid) -> global AgentSettings.
     /// The reasoning effort level and max output tokens are taken from the config whose provider and model are used, so they never cross models;
     /// the response format comes from the template/agent config, else the default config.
+    /// A blank provider/model argument counts as not set.
     /// </summary>
-    Task<AgentLlmConfig> ResolveLlmConfig(string? agentId, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null);
+    /// <param name="ignoreAgentLlmConfig">Skip the agent's own llmConfig, for a caller whose models differ from the agent's chat model;
+    /// only the template llm_config, the default config and the global settings are used.</param>
+    Task<AgentLlmConfig> ResolveLlmConfig(string? agentId, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null, bool ignoreAgentLlmConfig = false);
 
     /// <summary>
-    /// Same as <see cref="ResolveLlmConfig(string?, string?, string?, string?, LlmConfigBase?)"/>, for a caller that already has the agent.
+    /// Same as <see cref="ResolveLlmConfig(string?, string?, string?, string?, LlmConfigBase?, bool)"/>, for a caller that already has the agent.
     /// </summary>
-    AgentLlmConfig ResolveLlmConfigFromAgent(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null);
+    AgentLlmConfig ResolveLlmConfigFromAgent(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null, bool ignoreAgentLlmConfig = false);
 
     Task<bool> DeleteAgent(string id, AgentDeleteOptions? options = null);
     Task UpdateAgent(Agent agent, AgentField updateField);
