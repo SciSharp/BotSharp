@@ -100,9 +100,10 @@ public class JsonRepairService : IJsonRepairService
         try
         {
             var llmConfig = agentService.ResolveLlmConfigFromAgent(agent, templateName, options?.Provider, options?.Model);
-            // Values passed in the request win over the configured ones
-            llmConfig.MaxOutputTokens = options?.MaxOutputTokens ?? llmConfig.MaxOutputTokens;
-            llmConfig.ReasoningEffortLevel = options?.ReasoningEffortLevel ?? llmConfig.ReasoningEffortLevel;
+            // Only the caller's own limits apply: the agent's are set for its chat use, and a repaired json
+            // must not be cut off by them (e.g. the default agent's 4096 max output tokens)
+            llmConfig.MaxOutputTokens = options?.MaxOutputTokens;
+            llmConfig.ReasoningEffortLevel = options?.ReasoningEffortLevel;
             var completion = CompletionProvider.GetChatCompletion(_services,
                         provider: llmConfig.Provider,
                         model: llmConfig.Model);
