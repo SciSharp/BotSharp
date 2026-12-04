@@ -312,6 +312,30 @@ public class LlmCredentialTests
     }
 
     [Fact]
+    public void The_webstarter_sample_names_only_defined_credentials_and_each_key_reaches_its_models()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !File.Exists(Path.Combine(dir.FullName, "src", "WebStarter", "appsettings.json")))
+        {
+            dir = dir.Parent;
+        }
+        var path = Path.Combine(dir!.FullName, "src", "WebStarter", "appsettings.json");
+        var sample = new ConfigurationBuilder().AddJsonFile(path).Build();
+
+        var listed = LlmCredentialResolver.Resolve(sample);
+        Assert.Empty(listed.Errors);
+        Assert.DoesNotContain(listed.Warnings, warning => warning.Contains("on the provider"));
+
+        // What a deployment adds to the sample: only the keys
+        var keys = sample.GetSection(LlmCredentialResolver.CredentialsSection).GetChildren()
+            .ToDictionary(credential => $"{LlmCredentialResolver.CredentialsSection}:{credential.Key}:ApiKey",
+                credential => (string?)$"key-for-{credential.Key}");
+        Assert.NotEmpty(keys);
+        var withKeys = new ConfigurationBuilder().AddJsonFile(path).AddInMemoryCollection(keys).Build();
+        Assert.DoesNotContain(LlmCredentialResolver.Resolve(withKeys).Warnings, warning => warning.Contains("get no ApiKey"));
+    }
+
+    [Fact]
     public void Works_on_a_plain_configuration_builder_too()
     {
         var config = new ConfigurationBuilder()

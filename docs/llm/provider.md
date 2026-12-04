@@ -66,6 +66,8 @@ The models of a provider usually share one key. Instead of repeating `ApiKey` (a
 
 Each of `ApiKey`, `Endpoint` and `ApiVersion` takes the first value that is set: the model's own, then the credential the model names, then the credential its provider names. A model that sets its own values and names no credential works as before.
 
+The sample `src/WebStarter/appsettings.json` is written this way: one credential per provider that needs a key, holding the endpoint too when all of the provider's models use the same one.
+
 The fill-in is a configuration source. Add it in `Program.cs` after every other configuration source:
 
 ```csharp
