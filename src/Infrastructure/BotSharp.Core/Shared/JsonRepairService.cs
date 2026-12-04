@@ -84,7 +84,7 @@ public class JsonRepairService : IJsonRepairService
         var agentService = _services.GetRequiredService<IAgentService>();
         var agent = await agentService.GetAgent(agentId);
         
-        var template = agent?.Templates?.FirstOrDefault(x => x.Name == templateName)?.Content;
+        var template = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(templateName))?.Content;
         if (string.IsNullOrEmpty(template))
         {
             _logger.LogWarning($"Template '{templateName}' cannot be found in agent '{agent?.Name ?? agentId}'");

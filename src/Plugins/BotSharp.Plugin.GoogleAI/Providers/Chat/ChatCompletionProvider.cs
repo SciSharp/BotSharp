@@ -663,7 +663,9 @@ public class ChatCompletionProvider : IChatCompletion
                 {
                     FileData = new()
                     {
-                        FileUri = file.FileUrl
+                        FileUri = file.FileUrl,
+                        // Gemini asks for the mime type of a file passed by uri; the url may have no extension
+                        MimeType = FileUtility.GetFileContentType(file.FileUrl).IfNullOrEmptyAs(file.ContentType)
                     }
                 });
             }

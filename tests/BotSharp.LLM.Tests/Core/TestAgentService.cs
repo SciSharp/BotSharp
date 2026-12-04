@@ -45,7 +45,11 @@ namespace BotSharp.Plugin.Google.Core
 
         public AgentLlmConfig ResolveLlmConfigFromAgent(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null, bool ignoreAgentLlmConfig = false)
         {
-            return new AgentLlmConfig { Provider = provider, Model = model };
+            return new AgentLlmConfig
+            {
+                Provider = provider ?? agent?.LlmConfig?.Provider ?? defaultConfig?.Provider,
+                Model = model ?? agent?.LlmConfig?.Model ?? defaultConfig?.Model
+            };
         }
 
         public Task InheritAgent(Agent agent)

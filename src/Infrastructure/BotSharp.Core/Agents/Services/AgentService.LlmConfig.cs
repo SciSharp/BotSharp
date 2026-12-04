@@ -56,6 +56,6 @@ public partial class AgentService
         };
 
         bool IsUsedBy(AgentLlmConfig? config) =>
-            config != null && resolvedModel == config.Model && resolvedProvider.IsEqualTo(config.Provider);
+            config != null && resolvedModel.IsEqualTo(config.Model) && resolvedProvider.IsEqualTo(config.Provider);
     }
 }
