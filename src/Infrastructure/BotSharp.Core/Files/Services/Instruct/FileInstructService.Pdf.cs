@@ -23,12 +23,15 @@ public partial class FileInstructService
 
         try
         {
+            // Model fallback: request options -> template llm_config -> agent llmConfig -> global AgentSettings
             var agentSettings = _services.GetRequiredService<AgentSettings>();
-            var provider = options?.Provider ?? agentSettings.LlmConfig.Provider;
-            var model = options?.Model ?? agentSettings.LlmConfig.Model;
-
-            var pdfFiles = await DownloadAndSaveFiles(sessionDir, files);
-            var targetFiles = pdfFiles;
+            var agent = !string.IsNullOrEmpty(options?.AgentId)
+                ? await _services.GetRequiredService<IAgentService>().GetAgent(options.AgentId)
+                : null;
+            var templateLlmConfig = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(options?.TemplateName))?.LlmConfig;
+            var llmConfig = templateLlmConfig?.IsValid == true ? new AgentLlmConfig(templateLlmConfig) : agent?.LlmConfig;
+            var provider = options?.Provider ?? llmConfig?.Provider ?? agentSettings.LlmConfig.Provider;
+            var model = options?.Model ?? llmConfig?.Model ?? agentSettings.LlmConfig.Model;
 
             var settingsService = _services.GetRequiredService<ILlmProviderService>();
             var modelSettings = settingsService.GetSetting(provider, model);
@@ -40,7 +43,27 @@ public partial class FileInstructService
                 converter = GetImageConverter(fileCoreSettings?.ImageConverter?.Provider);
             }
 
-            targetFiles = await ConvertPdfToImages(converter, pdfFiles);
+            List<BotSharpFile> targetFiles;
+            if (converter == null)
+            {
+                // Pass the pdf through as-is, so the provider reads the file data or fetches the url itself
+                targetFiles = files.Select(x => new BotSharpFile
+                {
+                    FileUrl = x.FileUrl,
+                    FileData = x.FileData,
+                    ContentType = x.ContentType,
+                    FileName = x.FileName.IfNullOrEmptyAs("file"),
+                    FileExtension = x.FileExtension.IfNullOrEmptyAs("pdf")
+                }).ToList();
+            }
+            else
+            {
+                // Only the image converter needs local pdf files
+                var pdfFiles = await DownloadAndSaveFiles(sessionDir, files);
+                var images = await ConvertPdfToImages(converter, pdfFiles);
+                targetFiles = images.Select(x => new BotSharpFile { FileStorageUrl = x }).ToList();
+            }
+
             if (targetFiles.IsNullOrEmpty())
             {
                 return content;
@@ -55,12 +78,19 @@ public partial class FileInstructService
             var message = await completion.GetChatCompletions(new Agent()
             {
                 Id = innerAgentId,
-                Instruction = instruction
+                Instruction = instruction,
+                LlmConfig = new AgentLlmConfig
+                {
+                    Provider = provider,
+                    Model = model,
+                    // The configured effort level belongs to the configured model, so skip it when the request overrides the model
+                    ReasoningEffortLevel = model == llmConfig?.Model ? llmConfig?.ReasoningEffortLevel : null
+                }
             }, new List<RoleDialogModel>
             {
                 new RoleDialogModel(AgentRole.User, text)
                 {
-                    Files = targetFiles.Select(x => new BotSharpFile { FileStorageUrl = x }).ToList()
+                    Files = targetFiles
                 }
             });
 
