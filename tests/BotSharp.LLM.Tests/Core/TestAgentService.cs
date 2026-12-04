@@ -38,6 +38,16 @@ namespace BotSharp.Plugin.Google.Core
             return Task.FromResult(new Agent());
         }
 
+        public Task<AgentLlmConfig> ResolveLlmConfig(string? agentId, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null, bool ignoreAgentLlmConfig = false)
+        {
+            return Task.FromResult(ResolveLlmConfigFromAgent(null, templateName, provider, model, defaultConfig, ignoreAgentLlmConfig));
+        }
+
+        public AgentLlmConfig ResolveLlmConfigFromAgent(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null, bool ignoreAgentLlmConfig = false)
+        {
+            return new AgentLlmConfig { Provider = provider, Model = model };
+        }
+
         public Task InheritAgent(Agent agent)
         {
             return Task.CompletedTask;

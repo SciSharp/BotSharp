@@ -47,9 +47,11 @@ public partial class FileInstructService
                 targetFiles = files.Where(x => !string.IsNullOrEmpty(x.FileData) || !string.IsNullOrEmpty(x.FileUrl))
                     .Select(x => new BotSharpFile
                     {
+                        // One source per file: the url wins over the data, as when the pdf was downloaded here
                         FileUrl = x.FileUrl,
-                        FileData = x.FileData,
-                        ContentType = x.ContentType,
+                        FileData = string.IsNullOrEmpty(x.FileUrl) ? x.FileData : null,
+                        // The provider infers the type from the url, which may have no extension
+                        ContentType = x.ContentType.IfNullOrEmptyAs(MediaTypeNames.Application.Pdf),
                         // The provider sends "{FileName}.{FileExtension}", so split an extension already in the name
                         FileName = Path.GetFileNameWithoutExtension(x.FileName).IfNullOrEmptyAs("file"),
                         FileExtension = x.FileExtension.IfNullOrEmptyAs(Path.GetExtension(x.FileName)?.TrimStart('.')).IfNullOrEmptyAs("pdf")
