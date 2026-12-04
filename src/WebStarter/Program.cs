@@ -1,5 +1,6 @@
 using BotSharp.Abstraction.Messaging.JsonConverters;
 using BotSharp.Core;
+using BotSharp.Core.Infrastructures.Credentials;
 using BotSharp.Core.MCP;
 using BotSharp.Logger;
 using BotSharp.OpenAPI;
@@ -10,6 +11,10 @@ using Serilog;
 using StackExchange.Redis;
 
 var builder = WebApplication.CreateBuilder(args);
+
+// Keep this the last configuration source: it fills each LlmProviders model's ApiKey/Endpoint/ApiVersion from the
+// LlmCredentials entry the model or its provider names, deciding from the sources added before it
+builder.Configuration.AddLlmCredentials();
 
 Log.Logger = new LoggerConfiguration()
             .MinimumLevel.Information()
