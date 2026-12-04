@@ -3,6 +3,7 @@ using BotSharp.Abstraction.Instructs;
 using BotSharp.Abstraction.Instructs.Models;
 using BotSharp.Abstraction.Instructs.Options;
 using BotSharp.Abstraction.MLTasks;
+using System.IO;
 
 namespace BotSharp.Core.Files.Services;
 
@@ -41,15 +42,18 @@ public partial class FileInstructService
             List<BotSharpFile> targetFiles;
             if (converter == null)
             {
-                // Pass the pdf through as-is, so the provider reads the file data or fetches the url itself
-                targetFiles = files.Select(x => new BotSharpFile
-                {
-                    FileUrl = x.FileUrl,
-                    FileData = x.FileData,
-                    ContentType = x.ContentType,
-                    FileName = x.FileName.IfNullOrEmptyAs("file"),
-                    FileExtension = x.FileExtension.IfNullOrEmptyAs("pdf")
-                }).ToList();
+                // Pass the pdf through as-is, so the provider reads the file data or fetches the url itself.
+                // Files without data or url are dropped, so the model never answers without the pdf.
+                targetFiles = files.Where(x => !string.IsNullOrEmpty(x.FileData) || !string.IsNullOrEmpty(x.FileUrl))
+                    .Select(x => new BotSharpFile
+                    {
+                        FileUrl = x.FileUrl,
+                        FileData = x.FileData,
+                        ContentType = x.ContentType,
+                        // The provider sends "{FileName}.{FileExtension}", so split an extension already in the name
+                        FileName = Path.GetFileNameWithoutExtension(x.FileName).IfNullOrEmptyAs("file"),
+                        FileExtension = x.FileExtension.IfNullOrEmptyAs(Path.GetExtension(x.FileName)?.TrimStart('.')).IfNullOrEmptyAs("pdf")
+                    }).ToList();
             }
             else
             {

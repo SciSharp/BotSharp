@@ -141,7 +141,7 @@ public partial class FileInstructService
 
             // Build agent
             var foundAgent = await agentService.GetAgent(agentId);
-            var llmConfig = agentService.ResolveLlmConfig(foundAgent, template, options.Provider, options.Model);
+            var llmConfig = agentService.ResolveLlmConfigFromAgent(foundAgent, template, options.Provider, options.Model);
             // Values passed in the request win over the configured ones
             llmConfig.MaxOutputTokens = options.MaxOutputTokens ?? llmConfig.MaxOutputTokens;
             llmConfig.ReasoningEffortLevel = options.ReasoningEffortLevel ?? llmConfig.ReasoningEffortLevel;

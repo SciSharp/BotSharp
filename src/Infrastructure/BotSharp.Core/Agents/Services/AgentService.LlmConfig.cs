@@ -4,26 +4,20 @@ namespace BotSharp.Core.Agents.Services;
 
 public partial class AgentService
 {
-    /// <summary>
-    /// Resolve the provider, model and reasoning effort level for an inner completion.
-    /// Fallback: provider/model arguments -> template llm_config -> agent llmConfig -> defaultConfig (when valid) -> global AgentSettings.
-    /// The reasoning effort level is taken from the config that supplied the resolved model, so it never crosses models.
-    /// </summary>
+    /// <inheritdoc/>
     public async Task<AgentLlmConfig> ResolveLlmConfig(string? agentId, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null)
     {
         var agent = !string.IsNullOrEmpty(agentId) ? await GetAgent(agentId) : null;
-        return ResolveLlmConfig(agent, templateName, provider, model, defaultConfig);
+        return ResolveLlmConfigFromAgent(agent, templateName, provider, model, defaultConfig);
     }
 
-    /// <summary>
-    /// Resolve the provider, model and reasoning effort level for an inner completion.
-    /// Fallback: provider/model arguments -> template llm_config -> agent llmConfig -> defaultConfig (when valid) -> global AgentSettings.
-    /// The reasoning effort level is taken from the config that supplied the resolved model, so it never crosses models.
-    /// </summary>
-    public AgentLlmConfig ResolveLlmConfig(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null)
+    /// <inheritdoc/>
+    public AgentLlmConfig ResolveLlmConfigFromAgent(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null)
     {
         var templateLlmConfig = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(templateName))?.LlmConfig;
-        var llmConfig = templateLlmConfig?.IsValid == true ? new AgentLlmConfig(templateLlmConfig) : agent?.LlmConfig;
+        // An inherited agent config is only a copy of the global settings, so it must not shadow the caller's default
+        var agentLlmConfig = agent?.LlmConfig?.IsInherit == true ? null : agent?.LlmConfig;
+        var llmConfig = templateLlmConfig?.IsValid == true ? new AgentLlmConfig(templateLlmConfig) : agentLlmConfig;
 
         // The caller's own default (e.g. a plugin setting) wins over the global agent settings
         var fallback = defaultConfig?.IsValid == true
@@ -41,10 +35,10 @@ public partial class AgentService
         var resolvedProvider = provider ?? llmConfig?.Provider ?? fallback.Provider;
         var resolvedModel = model ?? llmConfig?.Model ?? fallback.Model;
 
-        // Effort level and output limit are model specific: take them from the config whose model is used;
+        // Effort level and output limit are model specific: take them from the config whose provider and model are used;
         // a caller model that matches neither gets none
-        var source = resolvedModel == llmConfig?.Model ? llmConfig
-            : resolvedModel == fallback.Model ? fallback
+        var source = IsUsedBy(llmConfig) ? llmConfig
+            : IsUsedBy(fallback) ? fallback
             : null;
 
         return new AgentLlmConfig
@@ -56,5 +50,8 @@ public partial class AgentService
             // The response format follows the prompt, not the model, so it is kept even when the model is overridden
             ResponseFormat = llmConfig?.ResponseFormat ?? fallback.ResponseFormat
         };
+
+        bool IsUsedBy(AgentLlmConfig? config) =>
+            config != null && resolvedModel == config.Model && resolvedProvider.IsEqualTo(config.Provider);
     }
 }

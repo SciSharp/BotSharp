@@ -52,7 +52,7 @@ public class PyCodeInterpreter : ICodeProcessor
         }
 
         var template = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(templateName));
-        var llmConfig = agentService.ResolveLlmConfig(agent, templateName, defaultConfig: _settings.CodeGeneration);
+        var llmConfig = agentService.ResolveLlmConfigFromAgent(agent, templateName, defaultConfig: _settings.CodeGeneration);
 
         var instruction = template?.Content ?? agent?.Instruction;
         if (string.IsNullOrWhiteSpace(instruction))

@@ -62,8 +62,8 @@ public interface IAgentService
 
     /// <summary>
     /// Resolve the provider, model and reasoning effort level for an inner completion.
-    /// Fallback: provider/model arguments -> template llm_config -> agent llmConfig -> defaultConfig (when valid) -> global AgentSettings.
-    /// The reasoning effort level and max output tokens are taken from the config that supplied the resolved model, so they never cross models;
+    /// Fallback: provider/model arguments -> template llm_config -> agent llmConfig (skipped when inherited) -> defaultConfig (when valid) -> global AgentSettings.
+    /// The reasoning effort level and max output tokens are taken from the config whose provider and model are used, so they never cross models;
     /// the response format comes from the template/agent config, else the default config.
     /// </summary>
     Task<AgentLlmConfig> ResolveLlmConfig(string? agentId, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null);
@@ -71,7 +71,7 @@ public interface IAgentService
     /// <summary>
     /// Same as <see cref="ResolveLlmConfig(string?, string?, string?, string?, LlmConfigBase?)"/>, for a caller that already has the agent.
     /// </summary>
-    AgentLlmConfig ResolveLlmConfig(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null);
+    AgentLlmConfig ResolveLlmConfigFromAgent(Agent? agent, string? templateName = null, string? provider = null, string? model = null, LlmConfigBase? defaultConfig = null);
 
     Task<bool> DeleteAgent(string id, AgentDeleteOptions? options = null);
     Task UpdateAgent(Agent agent, AgentField updateField);

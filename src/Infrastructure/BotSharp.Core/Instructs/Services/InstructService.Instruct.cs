@@ -75,7 +75,7 @@ public partial class InstructService
             Id = agent?.Id ?? Guid.Empty.ToString(),
             Name = agent?.Name ?? "Unknown",
             Instruction = instruction,
-            LlmConfig = agentService.ResolveLlmConfig(agent, options?.TemplateName, options?.Provider, options?.Model)
+            LlmConfig = agentService.ResolveLlmConfigFromAgent(agent, options?.TemplateName, options?.Provider, options?.Model)
         };
     }
 

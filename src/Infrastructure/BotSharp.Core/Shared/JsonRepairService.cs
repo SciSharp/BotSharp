@@ -99,7 +99,7 @@ public class JsonRepairService : IJsonRepairService
 
         try
         {
-            var llmConfig = agentService.ResolveLlmConfig(agent, templateName, options?.Provider, options?.Model);
+            var llmConfig = agentService.ResolveLlmConfigFromAgent(agent, templateName, options?.Provider, options?.Model);
             // Values passed in the request win over the configured ones
             llmConfig.MaxOutputTokens = options?.MaxOutputTokens ?? llmConfig.MaxOutputTokens;
             llmConfig.ReasoningEffortLevel = options?.ReasoningEffortLevel ?? llmConfig.ReasoningEffortLevel;
