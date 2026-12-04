@@ -10,10 +10,8 @@ internal static class AiResponseHelper
                    $"inform user that you have completed the required image: {description}";
 
         var settingService = services.GetRequiredService<ISettingService>();
-        var agentSettings = services.GetRequiredService<AgentSettings>();
-        var provider = agent?.LlmConfig?.Provider ?? agentSettings.LlmConfig.Provider;
-        var model = agent?.LlmConfig?.Model ?? agentSettings.LlmConfig.Model;
-        var completion = CompletionProvider.GetChatCompletion(services, provider: provider, model: model);
+        var llmConfig = services.GetRequiredService<IAgentService>().ResolveLlmConfig(agent);
+        var completion = CompletionProvider.GetChatCompletion(services, provider: llmConfig.Provider, model: llmConfig.Model);
         var response = await completion.GetChatCompletions(agent, [new RoleDialogModel(AgentRole.User, text)]);
         return response.Content.IfNullOrEmptyAs(GetDefaultResponse(files)) ?? string.Empty;
     }

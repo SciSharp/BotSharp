@@ -99,16 +99,20 @@ public class JsonRepairService : IJsonRepairService
 
         try
         {
-            var agentSettings = _services.GetRequiredService<AgentSettings>();
+            var llmConfig = agentService.ResolveLlmConfig(agent, templateName, options?.Provider, options?.Model);
+            // Values passed in the request win over the configured ones
+            llmConfig.MaxOutputTokens = options?.MaxOutputTokens ?? llmConfig.MaxOutputTokens;
+            llmConfig.ReasoningEffortLevel = options?.ReasoningEffortLevel ?? llmConfig.ReasoningEffortLevel;
             var completion = CompletionProvider.GetChatCompletion(_services,
-                        provider: options?.Provider ?? agent?.LlmConfig?.Provider ?? agentSettings.LlmConfig.Provider,
-                        model: options?.Model ?? agent?.LlmConfig?.Model ?? agentSettings.LlmConfig.Model);
+                        provider: llmConfig.Provider,
+                        model: llmConfig.Model);
 
             var innerAgent = new Agent
             {
                 Id = Guid.Empty.ToString(),
                 Name = "JsonRepair",
-                Instruction = "You are a JSON repair expert."
+                Instruction = "You are a JSON repair expert.",
+                LlmConfig = llmConfig
             };
 
             var dialogs = new List<RoleDialogModel>

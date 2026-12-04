@@ -45,28 +45,14 @@ public class PyCodeInterpreter : ICodeProcessor
         var agentId = options?.AgentId ?? BuiltInAgentId.AIProgrammer;
         var templateName = options?.TemplateName ?? "rule-trigger-code-generate_instruction";
 
+        var agentService = _services.GetRequiredService<IAgentService>();
         if (!string.IsNullOrEmpty(agentId))
         {
-            var agentService = _services.GetRequiredService<IAgentService>();
             agent = await agentService.GetAgent(agentId);
         }
 
         var template = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(templateName));
-        var llmConfig = agent?.LlmConfig;
-        if (template?.LlmConfig?.IsValid == true)
-        {
-            llmConfig = new AgentLlmConfig(template.LlmConfig);
-        }
-
-        if (llmConfig == null)
-        {
-            var (provider, model) = GetLlmProviderModel();
-            llmConfig = new AgentLlmConfig
-            {
-                Provider = provider,
-                Model = model
-            };
-        }
+        var llmConfig = agentService.ResolveLlmConfig(agent, templateName, defaultConfig: _settings.CodeGeneration);
 
         var instruction = template?.Content ?? agent?.Instruction;
         if (string.IsNullOrWhiteSpace(instruction))
@@ -355,23 +341,6 @@ public class PyCodeInterpreter : ICodeProcessor
         }
 
         return renderData;
-    }
-
-    private (string, string) GetLlmProviderModel()
-    {
-        var provider = _settings.CodeGeneration?.Provider;
-        var model = _settings.CodeGeneration?.Model;
-
-        if (!string.IsNullOrEmpty(provider) && !string.IsNullOrEmpty(model))
-        {
-            return (provider, model);
-        }
-
-        var agentSettings = _services.GetRequiredService<AgentSettings>();
-        provider = agentSettings.LlmConfig.Provider;
-        model = agentSettings.LlmConfig.Model;
-
-        return (provider, model);
     }
     #endregion
 }

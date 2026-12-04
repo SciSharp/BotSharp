@@ -140,27 +140,22 @@ public partial class FileInstructService
 
 
             // Build agent
-            var agentSettings = _services.GetRequiredService<AgentSettings>();
-            var provider = options.Provider ?? agentSettings.LlmConfig.Provider;
-            var model = options?.Model ?? agentSettings.LlmConfig.Model;
             var foundAgent = await agentService.GetAgent(agentId);
+            var llmConfig = agentService.ResolveLlmConfig(foundAgent, template, options.Provider, options.Model);
+            // Values passed in the request win over the configured ones
+            llmConfig.MaxOutputTokens = options.MaxOutputTokens ?? llmConfig.MaxOutputTokens;
+            llmConfig.ReasoningEffortLevel = options.ReasoningEffortLevel ?? llmConfig.ReasoningEffortLevel;
             var agent = new Agent
             {
                 Id = foundAgent?.Id ?? BuiltInAgentId.FileAssistant,
                 Name = foundAgent?.Name ?? "File Assistant",
                 Instruction = prompt,
-                LlmConfig = new AgentLlmConfig
-                {
-                    Provider = provider,
-                    Model = model,
-                    MaxOutputTokens = options.MaxOutputTokens,
-                    ReasoningEffortLevel = options.ReasoningEffortLevel
-                }
+                LlmConfig = llmConfig
             };
 
 
             // Get ai response
-            var completion = CompletionProvider.GetChatCompletion(_services, provider: provider, model: model);
+            var completion = CompletionProvider.GetChatCompletion(_services, provider: llmConfig.Provider, model: llmConfig.Model);
 
             var response = await completion.GetChatCompletions(agent, innerDialogs);
             var content = response?.Content ?? "{}";

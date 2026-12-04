@@ -23,15 +23,10 @@ public partial class FileInstructService
 
         try
         {
-            // Model fallback: request options -> template llm_config -> agent llmConfig -> global AgentSettings
-            var agentSettings = _services.GetRequiredService<AgentSettings>();
-            var agent = !string.IsNullOrEmpty(options?.AgentId)
-                ? await _services.GetRequiredService<IAgentService>().GetAgent(options.AgentId)
-                : null;
-            var templateLlmConfig = agent?.Templates?.FirstOrDefault(x => x.Name.IsEqualTo(options?.TemplateName))?.LlmConfig;
-            var llmConfig = templateLlmConfig?.IsValid == true ? new AgentLlmConfig(templateLlmConfig) : agent?.LlmConfig;
-            var provider = options?.Provider ?? llmConfig?.Provider ?? agentSettings.LlmConfig.Provider;
-            var model = options?.Model ?? llmConfig?.Model ?? agentSettings.LlmConfig.Model;
+            var llmConfig = await _services.GetRequiredService<IAgentService>()
+                .ResolveLlmConfig(options?.AgentId, options?.TemplateName, options?.Provider, options?.Model);
+            var provider = llmConfig.Provider;
+            var model = llmConfig.Model;
 
             var settingsService = _services.GetRequiredService<ILlmProviderService>();
             var modelSettings = settingsService.GetSetting(provider, model);
@@ -79,13 +74,7 @@ public partial class FileInstructService
             {
                 Id = innerAgentId,
                 Instruction = instruction,
-                LlmConfig = new AgentLlmConfig
-                {
-                    Provider = provider,
-                    Model = model,
-                    // The configured effort level belongs to the configured model, so skip it when the request overrides the model
-                    ReasoningEffortLevel = model == llmConfig?.Model ? llmConfig?.ReasoningEffortLevel : null
-                }
+                LlmConfig = llmConfig
             }, new List<RoleDialogModel>
             {
                 new RoleDialogModel(AgentRole.User, text)
