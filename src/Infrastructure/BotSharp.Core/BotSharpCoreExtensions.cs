@@ -10,6 +10,7 @@ using BotSharp.Abstraction.Infrastructures;
 using BotSharp.Core.Processors;
 using StackExchange.Redis;
 using BotSharp.Core.Infrastructures.Events;
+using BotSharp.Core.Infrastructures.Credentials;
 using BotSharp.Core.Roles.Services;
 using BotSharp.Abstraction.Templating;
 using BotSharp.Core.Templating;
@@ -87,6 +88,10 @@ public static class BotSharpCoreExtensions
 
         // Set root services for SharpCacheAttribute
         SharpCacheAttribute.Services = app.ApplicationServices;
+
+        // When the host added LlmCredentials, report what it filled in (counts and problems, never values)
+        app.ApplicationServices.GetRequiredService<IConfiguration>()
+            .LogLlmCredentials(app.ApplicationServices.GetRequiredService<ILogger<LlmCredentialConfigurationProvider>>());
 
         return app;
     }
