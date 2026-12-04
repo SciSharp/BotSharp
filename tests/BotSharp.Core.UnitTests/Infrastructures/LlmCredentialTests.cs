@@ -250,6 +250,67 @@ public class LlmCredentialTests
         Assert.Equal("key-2", config[key]);
     }
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void Each_reload_notifies_once_and_the_notification_already_sees_the_refilled_key(bool configurationManager)
+    {
+        var source = new MutableSource(new()
+        {
+            ["LlmCredentials:main:ApiKey"] = "key-1",
+            ["LlmProviders:0:Provider"] = "openai",
+            ["LlmProviders:0:Credential"] = "main",
+            ["LlmProviders:0:Models:0:Name"] = "model-a",
+            ["LlmProviders:0:Models:0:ApiKey"] = "own-key",
+        });
+        IConfigurationRoot config;
+        if (configurationManager)
+        {
+            var manager = new ConfigurationManager();
+            ((IConfigurationBuilder)manager).Add(source);
+            manager.AddLlmCredentials();
+            config = manager;
+        }
+        else
+        {
+            config = new ConfigurationBuilder().Add(source).AddLlmCredentials().Build();
+        }
+        const string key = "LlmProviders:0:Models:0:ApiKey";
+        var seen = new List<string?>();
+        using var subscription = Microsoft.Extensions.Primitives.ChangeToken.OnChange(config.GetReloadToken, () => seen.Add(config[key]));
+
+        source.Set(key, null);
+        source.Set("LlmCredentials:main:ApiKey", "key-2");
+
+        // One notification per reload, each already with the new value: never the removed key or the old credential
+        Assert.Equal(["key-1", "key-2"], seen);
+        // The earlier source was built once, for the configuration itself, not again for the fill-in
+        Assert.Equal(1, source.Builds);
+    }
+
+    [Fact]
+    public void A_source_inserted_ahead_of_it_later_is_read_too()
+    {
+        var config = new ConfigurationManager();
+        config.AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["LlmProviders:0:Provider"] = "openai",
+            ["LlmProviders:0:Credential"] = "main",
+            ["LlmProviders:0:Models:0:Name"] = "model-a",
+        });
+        config.AddLlmCredentials();
+        Assert.Null(config["LlmProviders:0:Models:0:ApiKey"]);
+
+        // Changing the sources makes the ConfigurationManager build every provider again
+        config.Sources.Insert(0, new Microsoft.Extensions.Configuration.Memory.MemoryConfigurationSource
+        {
+            InitialData = new Dictionary<string, string?> { ["LlmCredentials:main:ApiKey"] = "main-key" }
+        });
+
+        Assert.Equal("main-key", config["LlmProviders:0:Models:0:ApiKey"]);
+        Assert.Equal("main-key", Bind(config).Single().Models.Single().ApiKey);
+    }
+
     [Fact]
     public void Works_on_a_plain_configuration_builder_too()
     {
@@ -329,6 +390,9 @@ public class LlmCredentialTests
     {
         private readonly Dictionary<string, string?> _values = new(values, StringComparer.OrdinalIgnoreCase);
         private readonly List<MutableProvider> _built = [];
+
+        /// <summary>How many providers were built from this source.</summary>
+        public int Builds => _built.Count;
 
         public IConfigurationProvider Build(IConfigurationBuilder builder)
         {
