@@ -1,10 +1,18 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using Anthropic.SDK.Messaging;
+using BotSharp.Abstraction.Agents.Models;
 using BotSharp.Abstraction.MLTasks;
 using BotSharp.Abstraction.MLTasks.Settings;
 using BotSharp.Core.Infrastructures;
+using BotSharp.Core.Infrastructures.Credentials;
+using BotSharp.Plugin.Google.Core;
 using BotSharp.Plugin.MiniMaxAI;
 using BotSharp.Plugin.MiniMaxAI.Providers.Chat;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using Shouldly;
 using AnthropicProviderHelper = BotSharp.Plugin.AnthropicAI.Providers.ProviderHelper;
 
@@ -45,6 +53,7 @@ public class MiniMaxProviderTests
         var configuration = new ConfigurationBuilder()
             .SetBasePath(AppContext.BaseDirectory)
             .AddJsonFile("WebStarter.appsettings.json")
+            .AddLlmCredentials()
             .Build();
         var providers = configuration.GetSection("LlmProviders").Get<List<LlmProviderSetting>>();
 
@@ -52,7 +61,7 @@ public class MiniMaxProviderTests
         foreach (var expected in ExpectedEndpoints)
         {
             var provider = providers.Single(x => x.Provider == expected.Key);
-            provider.Models.Select(x => x.Id).ShouldBe(["MiniMax-M3.1-Flash", "MiniMax-M3", "MiniMax-M2.7"]);
+            provider.Models.Select(x => x.Id).ShouldBe(["MiniMax-M3.1-Flash", "MiniMax-M4", "MiniMax-M3", "MiniMax-M2.7"]);
             provider.Models.ShouldAllBe(x => x.Endpoint == expected.Value);
 
             var flash = provider.Models.Single(x => x.Id == "MiniMax-M3.1-Flash");
@@ -66,6 +75,17 @@ public class MiniMaxProviderTests
             flash.Cost.CachedTextInputCost.ShouldBe(0.000015f);
             flash.Cost.TextOutputCost.ShouldBe(0.0006f);
             flash.Cost.TextTokenCostTiers.ShouldBeNull();
+
+            var m4 = provider.Models.Single(x => x.Id == "MiniMax-M4");
+            m4.ContextWindow.ShouldBe(1_000_000);
+            m4.MultiModal.ShouldBeTrue();
+            m4.InputModalities.ShouldBe(["text", "image"]);
+            m4.Reasoning!.Parameters!["ThinkingType"].Options.ShouldBe(["adaptive"]);
+            m4.Reasoning.Parameters["EffortLevel"].Default.ShouldBe("max");
+            m4.Reasoning.Parameters["EffortLevel"].Options.ShouldBe(["low", "medium", "high", "xhigh", "max"]);
+            m4.Cost.TextInputCost.ShouldBe(0.0008f);
+            m4.Cost.CachedTextInputCost.ShouldBe(0.00005f);
+            m4.Cost.TextOutputCost.ShouldBe(0.0031f);
 
             var m3 = provider.Models.Single(x => x.Id == "MiniMax-M3");
             m3.ContextWindow.ShouldBe(1_000_000);
@@ -84,6 +104,65 @@ public class MiniMaxProviderTests
             m27.Reasoning!.Parameters!["ThinkingType"].Default.ShouldBe("always_on");
             m27.Cost.CachedTextInputWriteCost.ShouldBe(0.000375f);
         }
+    }
+
+    [Theory]
+    [InlineData(null, "max")]
+    [InlineData("low", "low")]
+    [InlineData("medium", "medium")]
+    [InlineData("high", "high")]
+    [InlineData("xhigh", "xhigh")]
+    [InlineData("max", "max")]
+    [InlineData("none", "max")]
+    public void AnthropicMessagesCarryConfiguredEffortAlongsideTools(string? requested, string expected)
+    {
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile("WebStarter.appsettings.json")
+            .Build();
+        var providers = configuration.GetSection("LlmProviders").Get<List<LlmProviderSetting>>()!;
+        var provider = providers.Single(x => x.Provider == "minimax-anthropic-cn");
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var adapter = new TestAnthropicProvider(services);
+        var options = new JsonSerializerOptions { DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
+        foreach (var model in provider.Models)
+        {
+            adapter.SetModelName(model.Name);
+            var agent = new Agent { LlmConfig = new() { Model = model.Name, ReasoningEffortLevel = requested } };
+            var parameters = adapter.Parameters(agent, model);
+            parameters.Tools = [new Anthropic.SDK.Common.Function("lookup_color", "Read a color.", new JsonObject())];
+            var body = JsonSerializer.SerializeToElement((object)parameters, options);
+            body.GetProperty("tools")[0].GetProperty("name").GetString().ShouldBe("lookup_color");
+            if (model.Id is "MiniMax-M4" or "MiniMax-M3.1-Flash")
+            {
+                body.EnumerateObject().Count(p => p.Name == "output_config").ShouldBe(1);
+                body.GetProperty("output_config").GetProperty("effort").GetString().ShouldBe(expected);
+            }
+            else
+            {
+                body.TryGetProperty("output_config", out _).ShouldBeFalse();
+            }
+        }
+    }
+
+    private sealed class TestAnthropicProvider(IServiceProvider services) : AnthropicChatCompletionProvider(
+        services, NullLogger<BotSharp.Plugin.AnthropicAI.Providers.ChatCompletionProvider>.Instance, new NullConversationStateService())
+    {
+        public MessageParameters Parameters(Agent agent, LlmModelSetting model) => CreateMessageParameters(agent, model);
+    }
+
+    [Fact]
+    public void ReadsVisibleTextAfterAnAdaptiveThinkingBlock()
+    {
+        var response = new MessageResponse
+        {
+            Content = [
+                new ThinkingContent { Thinking = "private reasoning" },
+                new TextContent { Text = "4" },
+                new TextContent { Text = "3" }
+            ]
+        };
+        AnthropicProviderHelper.GetResponseText(response).ShouldBe("43");
     }
 
     [Fact]
