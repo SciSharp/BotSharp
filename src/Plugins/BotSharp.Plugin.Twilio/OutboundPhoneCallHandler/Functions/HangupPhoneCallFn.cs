@@ -1,6 +1,7 @@
 using BotSharp.Abstraction.Files;
 using BotSharp.Abstraction.Routing;
 using BotSharp.Core.Infrastructures;
+using BotSharp.Plugin.Twilio.Models;
 using BotSharp.Plugin.Twilio.OutboundPhoneCallHandler.LlmContexts;
 using BotSharp.Plugin.Twilio.Services;
 
@@ -42,6 +43,21 @@ public class HangupPhoneCallFn : IFunctionCallback
 
         var processUrl = $"{_twilioSetting.CallbackHost}/twilio/voice/hang-up?agent-id={message.CurrentAgentId}&conversation-id={conversationId}";
         var twilio = _services.GetRequiredService<TwilioService>();
+
+        // On a realtime call the model says the line in its own voice; the stream hangs up once it has played
+        if (!string.IsNullOrEmpty(args.ResponseContent) && twilio.IsRealtimeCall())
+        {
+            twilio.PendingRedirect = new PendingRedirect
+            {
+                CallSid = callSid,
+                Url = processUrl,
+                SpeakBy = DateTime.UtcNow.AddSeconds(10)
+            };
+            // Told plainly to say it now: an output holding only the line reads to the model as a call already ended.
+            // No StopCompletion, so the realtime hook answers this output with a normal response.
+            message.Content = $"Say this to the caller now: \"{args.ResponseContent}\"";
+            return true;
+        }
 
         // Generate initial assistant audio
         if (!string.IsNullOrEmpty(args.ResponseContent) && _twilioSetting.GenerateEndingAudio)
