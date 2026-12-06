@@ -12,6 +12,7 @@ using BotSharp.Core.Session;
 using BotSharp.Plugin.Twilio.Interfaces;
 using BotSharp.Plugin.Twilio.Models;
 using BotSharp.Plugin.Twilio.Models.Stream;
+using BotSharp.Plugin.Twilio.Services;
 using Microsoft.AspNetCore.Http;
 using System.Net.WebSockets;
 using System.Threading;
@@ -24,6 +25,9 @@ namespace BotSharp.Plugin.Twilio;
 /// </summary>
 public class TwilioStreamMiddleware
 {
+    // Name of the mark sent after the model's last line before a hang-up or transfer
+    private const string RedirectMark = "redirect";
+
     private readonly RequestDelegate _next;
     private readonly ILogger<TwilioStreamMiddleware> _logger;
 
@@ -118,6 +122,9 @@ public class TwilioStreamMiddleware
     private async Task ReceiveUpdates(IServiceProvider services, BotSharpRealtimeSession session, IRealtimeHub hub,
         RealtimeHubConnection conn, string conversationId, WebSocket webSocket)
     {
+        // Same scope as the hang-up and transfer functions, which leave their redirect here
+        var twilio = services.GetRequiredService<TwilioService>();
+
         await foreach (ChatSessionUpdate update in session.ReceiveUpdatesAsync(CancellationToken.None))
         {
             var receivedText = update?.RawResponse;
@@ -126,7 +133,17 @@ public class TwilioStreamMiddleware
                 continue;
             }
 
-            var (eventType, data) = MapEvents(conn, receivedText, conversationId);
+            var (eventType, data) = MapEvents(conn, twilio, receivedText, conversationId);
+
+            // Hang up or transfer once the model's last line has played, or without it if the model never starts it
+            if (eventType == "mark" && data == RedirectMark || twilio.PendingRedirect?.SpeakBy < DateTime.UtcNow)
+            {
+                var pending = Interlocked.Exchange(ref twilio.PendingRedirect, null);
+                if (pending != null)
+                {
+                    await twilio.TryRedirectCallAsync(pending.CallSid, pending.Url);
+                }
+            }
 
             if (eventType == "user_connected")
             {
@@ -173,11 +190,14 @@ public class TwilioStreamMiddleware
     {
         await hub.ConnectToModel(async data =>
         {
-            await SendEventToUser(webSocket, data);
+            if (!string.IsNullOrEmpty(data))
+            {
+                await SendEventToUser(webSocket, data);
+            }
         });
     }
 
-    private (string, string) MapEvents(RealtimeHubConnection conn, string receivedText, string conversationId)
+    private (string, string) MapEvents(RealtimeHubConnection conn, TwilioService twilio, string receivedText, string conversationId)
     {
         StreamEventResponse? response = new();
 
@@ -226,6 +246,9 @@ public class TwilioStreamMiddleware
                     conn.KeypadInputBuffer += dtmfResponse.Body.Digit;
                 }
                 break;
+            case "mark":
+                data = JsonSerializer.Deserialize<StreamEventMarkResponse>(receivedText)?.Body?.Name ?? string.Empty;
+                break;
             default:
                 eventType = response.Event;
                 break;
@@ -240,15 +263,26 @@ public class TwilioStreamMiddleware
             });
 
         conn.OnModelAudioResponseDone = () =>
-            JsonSerializer.Serialize(new
+        {
+            // The line before a hang-up or transfer is all out: from now on the call only waits for it to play
+            var pending = twilio.PendingRedirect;
+            if (pending != null)
+            {
+                pending.SpeakBy = null;
+            }
+
+            return JsonSerializer.Serialize(new
             {
                 @event = "mark",
                 streamSid = response.StreamSid,
-                mark = new { name = "responsePart" }
+                mark = new { name = pending != null ? RedirectMark : "responsePart" }
             });
+        };
 
-        conn.OnModelUserInterrupted = () =>
-            JsonSerializer.Serialize(new
+        // The line before a hang-up or transfer is not cut off: nothing follows it, so the caller would miss it
+        conn.OnModelUserInterrupted = () => twilio.PendingRedirect != null
+            ? string.Empty
+            : JsonSerializer.Serialize(new
             {
                 @event = "clear",
                 streamSid = response.StreamSid

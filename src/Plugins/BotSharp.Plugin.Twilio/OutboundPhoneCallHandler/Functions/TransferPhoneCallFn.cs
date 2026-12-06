@@ -2,6 +2,7 @@ using BotSharp.Abstraction.Files;
 using BotSharp.Abstraction.Options;
 using BotSharp.Abstraction.Routing;
 using BotSharp.Core.Infrastructures;
+using BotSharp.Plugin.Twilio.Models;
 using BotSharp.Plugin.Twilio.OutboundPhoneCallHandler.LlmContexts;
 using BotSharp.Plugin.Twilio.Services;
 
@@ -48,6 +49,20 @@ public class TransferPhoneCallFn : IFunctionCallback
 
         var twilio = _services.GetRequiredService<TwilioService>();
 
+        // On a realtime call the model says the line in its own voice; the stream transfers once it has played
+        if (!string.IsNullOrEmpty(args.TransitionMessage) && twilio.IsRealtimeCall())
+        {
+            twilio.PendingRedirect = new PendingRedirect
+            {
+                CallSid = sid,
+                Url = processUrl,
+                SpeakBy = DateTime.UtcNow.AddSeconds(10)
+            };
+            message.Content = args.TransitionMessage;
+            message.StopCompletion = true;
+            return true;
+        }
+
         // Generate initial assistant audio
         if (!string.IsNullOrEmpty(args.TransitionMessage))
         {
@@ -57,14 +72,6 @@ public class TransferPhoneCallFn : IFunctionCallback
             if (!string.IsNullOrEmpty(initAudioFile))
             {
                 processUrl += $"&init-audio-file={initAudioFile}";
-
-                // The caller hears this as audio, so keep it in the dialogs too. Save it before the redirect,
-                // which closes the stream and disposes this scope.
-                var storage = _services.GetRequiredService<IConversationStorage>();
-                await storage.Append(conversationId, new RoleDialogModel(AgentRole.Assistant, args.TransitionMessage)
-                {
-                    CurrentAgentId = message.CurrentAgentId
-                });
             }
         }
 
