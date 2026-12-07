@@ -29,6 +29,12 @@ public class TwilioService
     private readonly IServiceProvider _services;
     public readonly ILogger _logger;
 
+    /// <summary>
+    /// Set by hang-up or transfer on a realtime call and run by TwilioStreamMiddleware, which shares this scope, once
+    /// the model's last line has played
+    /// </summary>
+    public PendingRedirect? PendingRedirect;
+
     public TwilioService(TwilioSetting settings, IServiceProvider services, ILogger<TwilioService> logger)
     {
         _settings = settings;
