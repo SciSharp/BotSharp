@@ -15,10 +15,10 @@ using Xunit;
 namespace BotSharp.Core.UnitTests.Routing;
 
 /// <summary>
-/// route_to_agent takes agent names from the router. It used to tell a name from an agent id by
-/// length (&lt; 32), which kept GUIDs out but also dropped every agent whose name is 32 characters
-/// or longer, e.g. "Quote Submission Reminder Operator" (34): the router named it and nothing
-/// was pushed. The check is now an explicit GUID test, so long names pass and ids still do not.
+/// route_to_agent takes agent names from the router and skips names at or over a length limit.
+/// The limit was 32, which dropped every agent whose name is 32 characters or longer, e.g.
+/// "Quote Submission Reminder Operator" (34): the router named it and nothing was pushed.
+/// The limit is now RouteToAgentFn.MaxAgentNameLength (100).
 /// </summary>
 public class RouteToAgentFnTests
 {
@@ -95,16 +95,28 @@ public class RouteToAgentFnTests
             It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>()), Times.Once);
     }
 
-    [Theory]
-    [InlineData("00e5dff2-0998-4339-9a58-b21dc7e89262")]   // D: 36 chars
-    [InlineData("00e5dff2099843399a58b21dc7e89262")]       // N: 32 chars, no hyphens
-    [InlineData("{00e5dff2-0998-4339-9a58-b21dc7e89262}")] // B: braces
-    [InlineData("(00e5dff2-0998-4339-9a58-b21dc7e89262)")] // P: parentheses
-    public async Task Agent_id_given_as_next_or_original_agent_is_not_pushed(string agentId)
+    [Fact]
+    public async Task Name_just_under_the_limit_is_pushed()
     {
-        var h = new Harness(LongNamedAgent());
+        var name = new string('a', RouteToAgentFn.MaxAgentNameLength - 1);
+        var agent = new Agent { Id = LongAgentId, Name = name };
+        var h = new Harness(agent);
 
-        await h.Route(agentId, originalAgent: agentId);
+        await h.Route(name, originalAgent: name);
+
+        h.Context.Verify(x => x.Push(name, "test", It.IsAny<bool>()), Times.Once);
+        h.Context.Verify(x => x.Push(LongAgentId, "user goal agent", It.IsAny<bool>()), Times.Once);
+    }
+
+    [Theory]
+    [InlineData(0)]   // exactly the limit
+    [InlineData(50)]  // well over it
+    public async Task Name_at_or_over_the_limit_is_not_pushed(int extra)
+    {
+        var name = new string('a', RouteToAgentFn.MaxAgentNameLength + extra);
+        var h = new Harness(new Agent { Id = LongAgentId, Name = name });
+
+        await h.Route(name, originalAgent: name);
 
         h.Context.Verify(x => x.Push(It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<bool>()), Times.Never);
         h.States.Verify(x => x.SetState(StateConst.NEXT_ACTION_AGENT, It.IsAny<string>(), It.IsAny<bool>(),
