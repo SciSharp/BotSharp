@@ -49,6 +49,12 @@ public class TransferPhoneCallFn : IFunctionCallback
 
         var twilio = _services.GetRequiredService<TwilioService>();
 
+        // A hang-up or transfer is already under way: keep it rather than replace it
+        if (twilio.PendingRedirect != null)
+        {
+            return true;
+        }
+
         // On a realtime call the model says the line in its own voice; the stream transfers once it has played
         if (!string.IsNullOrEmpty(args.TransitionMessage) && twilio.IsRealtimeCall())
         {
