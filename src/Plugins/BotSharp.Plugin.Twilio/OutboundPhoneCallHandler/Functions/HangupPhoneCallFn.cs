@@ -57,7 +57,7 @@ public class HangupPhoneCallFn : IFunctionCallback
             {
                 CallSid = callSid,
                 Url = processUrl,
-                SpeakBy = DateTime.UtcNow.AddSeconds(10)
+                SpeakBy = DateTime.UtcNow + PendingRedirect.SpeakTimeout
             };
             // Told plainly to say it now: an output holding only the line reads to the model as a call already ended.
             // No StopCompletion, so the realtime hook answers this output with a normal response.

@@ -135,7 +135,7 @@ public class TwilioStreamMiddleware
 
             var (eventType, data) = MapEvents(conn, twilio, receivedText, conversationId);
 
-            // Hang up or transfer once the model's last line has played, or without it if the model never starts it
+            // Hang up or transfer once the model's last line has played, or without it if its audio stops coming
             if ((eventType == "mark" && data == RedirectMark) || twilio.PendingRedirect?.SpeakBy < DateTime.UtcNow)
             {
                 var pending = Interlocked.Exchange(ref twilio.PendingRedirect, null);
@@ -167,7 +167,8 @@ public class TwilioStreamMiddleware
             {
                 await hub.Completer.AppenAudioBuffer(data);
             }
-            else if (eventType == "user_dtmf_receiving")
+            // No clear while a redirect is pending: Twilio would return the redirect mark at once and cut the line off
+            else if (eventType == "user_dtmf_receiving" && twilio.PendingRedirect == null)
             {
                 // Send a Stop command to Twilio
                 string clearEvent = JsonSerializer.Serialize(new
@@ -263,12 +264,21 @@ public class TwilioStreamMiddleware
         }
 
         conn.OnModelMessageReceived = message =>
-            JsonSerializer.Serialize(new
+        {
+            // The line before a hang-up or transfer is still coming in: keep waiting however long it takes to generate
+            var pending = twilio.PendingRedirect;
+            if (pending?.SpeakBy != null)
+            {
+                pending.SpeakBy = DateTime.UtcNow + PendingRedirect.SpeakTimeout;
+            }
+
+            return JsonSerializer.Serialize(new
             {
                 @event = "media",
                 streamSid = response.StreamSid,
                 media = new { payload = message }
             });
+        };
 
         conn.OnModelAudioResponseDone = () =>
         {

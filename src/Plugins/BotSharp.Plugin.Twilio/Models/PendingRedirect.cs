@@ -5,12 +5,17 @@ namespace BotSharp.Plugin.Twilio.Models;
 /// </summary>
 public class PendingRedirect
 {
+    /// <summary>
+    /// How long the call waits for the line's audio, before it starts and between its parts
+    /// </summary>
+    public static readonly TimeSpan SpeakTimeout = TimeSpan.FromSeconds(10);
+
     public required string CallSid { get; init; }
     public required string Url { get; init; }
 
     /// <summary>
-    /// When the call goes ahead without the line if the model hasn't said it yet. Cleared once all of the line's audio
-    /// is out, from then on the call only waits for it to play.
+    /// When the call goes ahead without the rest of the line. Pushed back by each part of the line's audio, and cleared
+    /// once all of it is out, from then on the call only waits for it to play.
     /// </summary>
     public DateTime? SpeakBy { get; set; }
 }
