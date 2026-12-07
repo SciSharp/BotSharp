@@ -136,12 +136,20 @@ public class TwilioStreamMiddleware
             var (eventType, data) = MapEvents(conn, twilio, receivedText, conversationId);
 
             // Hang up or transfer once the model's last line has played, or without it if the model never starts it
-            if (eventType == "mark" && data == RedirectMark || twilio.PendingRedirect?.SpeakBy < DateTime.UtcNow)
+            if ((eventType == "mark" && data == RedirectMark) || twilio.PendingRedirect?.SpeakBy < DateTime.UtcNow)
             {
                 var pending = Interlocked.Exchange(ref twilio.PendingRedirect, null);
                 if (pending != null)
                 {
-                    await twilio.TryRedirectCallAsync(pending.CallSid, pending.Url);
+                    // A failed redirect must not end the stream: the call stays up and the model can try again
+                    try
+                    {
+                        await twilio.TryRedirectCallAsync(pending.CallSid, pending.Url);
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, $"Failed to redirect call {pending.CallSid} for conversation ({conversationId})");
+                    }
                 }
             }
 

@@ -51,7 +51,7 @@ public class HangupPhoneCallFn : IFunctionCallback
         }
 
         // On a realtime call the model says the line in its own voice; the stream hangs up once it has played
-        if (!string.IsNullOrEmpty(args.ResponseContent) && twilio.IsRealtimeCall())
+        if (!string.IsNullOrEmpty(args.ResponseContent) && _twilioSetting.GenerateEndingAudio && twilio.IsRealtimeCall())
         {
             twilio.PendingRedirect = new PendingRedirect
             {
