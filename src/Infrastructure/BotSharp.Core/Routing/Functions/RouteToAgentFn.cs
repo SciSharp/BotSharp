@@ -30,7 +30,7 @@ public partial class RouteToAgentFn : IFunctionCallback
         var states = _services.GetRequiredService<IConversationStateService>();
 
         // Push original task agent
-        if (!string.IsNullOrEmpty(args.OriginalAgent) && args.OriginalAgent.Length < 32)
+        if (!string.IsNullOrEmpty(args.OriginalAgent) && !Guid.TryParse(args.OriginalAgent, out _))
         {
             // Correct user goal agent to keep orignal task
             var goalAgentInState = states.GetState(StateConst.USER_GOAL_AGENT, string.Empty);
@@ -49,7 +49,7 @@ public partial class RouteToAgentFn : IFunctionCallback
         }
 
         // Push next action agent
-        if (!string.IsNullOrEmpty(args.AgentName) && args.AgentName.Length < 32)
+        if (!string.IsNullOrEmpty(args.AgentName) && !Guid.TryParse(args.AgentName, out _))
         {
             await _context.Push(args.AgentName, args.NextActionReason);
             states.SetState(StateConst.NEXT_ACTION_AGENT, args.AgentName, isNeedVersion: true);
