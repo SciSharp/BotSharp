@@ -43,6 +43,8 @@
     <ProjectReference Include="..\..\src\Plugins\BotSharp.Plugin.ChatHub\BotSharp.Plugin.ChatHub.csproj" />
     <!-- For SharpCacheSharedResultTests: AgentController must not mutate the cached agents it reads. -->
     <ProjectReference Include="..\..\src\Infrastructure\BotSharp.OpenAPI\BotSharp.OpenAPI.csproj" />
+    <!-- For MembaseGraphDbRetryTests: which Membase query failures are retried. -->
+    <ProjectReference Include="..\..\src\Plugins\BotSharp.Plugin.Membase\BotSharp.Plugin.Membase.csproj" />
     <!-- For StreamingToolCallReconstructionTests: the streamed tool-call reconstruction lives here. -->
     <ProjectReference Include="..\..\src\Plugins\BotSharp.Plugin.OpenAI\BotSharp.Plugin.OpenAI.csproj" />
     <!-- For AnthropicStreamedContentTests: the streamed final-message content lives here. -->
