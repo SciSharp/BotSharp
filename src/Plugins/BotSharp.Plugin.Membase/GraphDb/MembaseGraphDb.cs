@@ -1,4 +1,5 @@
 using System.Net;
+using System.Text.RegularExpressions;
 using System.Threading;
 using BotSharp.Plugin.Membase.Models.Graph;
 using Polly;
@@ -16,6 +17,9 @@ public partial class MembaseGraphDb : IGraphDb
     // Membase reports Cypher compile/runtime failures as HTTP 500 problem details with this title.
     // Those failures are deterministic, so retrying them only delays the error.
     private const string QUERY_EXECUTION_ERROR_TITLE = "Query Execution Error";
+    // Membase also reports a failed call to one of its own upstreams (such as the embedding model answering 503)
+    // under that title, with the upstream status in the detail. That failure is transient, so it is retried.
+    private static readonly Regex UpstreamUnavailableDetail = new(@"\breturned (502|503)\b", RegexOptions.Compiled);
 
     public MembaseGraphDb(
         IServiceProvider services,
@@ -165,7 +169,7 @@ public partial class MembaseGraphDb : IGraphDb
     {
         // Timeouts are not retried: a query that ran out of time is usually just slow, and would run out again.
         var retryPolicy = Policy
-            .Handle<HttpRequestException>()
+            .Handle<Exception>(IsTransportFailure)
             .Or<ApiException>(IsTransientApiException)
             .WaitAndRetryAsync(
                 retryCount: RETRY_COUNT,
@@ -190,6 +194,19 @@ public partial class MembaseGraphDb : IGraphDb
         return Policy.TimeoutAsync(budget).WrapAsync(retryPolicy);
     }
 
+    /// <summary>
+    /// The request never got a response: the connection was refused, reset or dropped.
+    /// Refit 8 lets the <see cref="HttpRequestException"/> through; newer Refit wraps it in
+    /// <c>ApiRequestException</c>, a sibling of <see cref="ApiException"/> rather than a subclass,
+    /// so the wrapper is matched by its inner exception. A client timeout is not an
+    /// <see cref="HttpRequestException"/>, so it is still not retried.
+    /// </summary>
+    private static bool IsTransportFailure(Exception ex)
+    {
+        return ex is HttpRequestException
+            || (ex is not ApiException && ex.InnerException is HttpRequestException);
+    }
+
     private static bool IsTransientApiException(ApiException ex)
     {
         switch (ex.StatusCode)
@@ -199,14 +216,15 @@ public partial class MembaseGraphDb : IGraphDb
             case HttpStatusCode.GatewayTimeout:
                 return true;
             case HttpStatusCode.InternalServerError:
-                return !IsQueryExecutionError(ex.Content);
+                return !IsQueryExecutionError(ex.Content, out var detail) || UpstreamUnavailableDetail.IsMatch(detail);
             default:
                 return false;
         }
     }
 
-    private static bool IsQueryExecutionError(string? content)
+    private static bool IsQueryExecutionError(string? content, out string detail)
     {
+        detail = string.Empty;
         if (string.IsNullOrWhiteSpace(content))
         {
             return false;
@@ -215,10 +233,19 @@ public partial class MembaseGraphDb : IGraphDb
         try
         {
             using var doc = JsonDocument.Parse(content);
-            return doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("title", out var title)
-                && title.ValueKind == JsonValueKind.String
-                && string.Equals(title.GetString(), QUERY_EXECUTION_ERROR_TITLE, StringComparison.OrdinalIgnoreCase);
+            if (doc.RootElement.ValueKind != JsonValueKind.Object
+                || !doc.RootElement.TryGetProperty("title", out var title)
+                || title.ValueKind != JsonValueKind.String
+                || !string.Equals(title.GetString(), QUERY_EXECUTION_ERROR_TITLE, StringComparison.OrdinalIgnoreCase))
+            {
+                return false;
+            }
+
+            if (doc.RootElement.TryGetProperty("detail", out var detailElement) && detailElement.ValueKind == JsonValueKind.String)
+            {
+                detail = detailElement.GetString() ?? string.Empty;
+            }
+            return true;
         }
         catch (JsonException)
         {
