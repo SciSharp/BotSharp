@@ -12,6 +12,12 @@ public partial class RouteToAgentFn : IFunctionCallback
     public string Name => "route_to_agent";
     private readonly IServiceProvider _services;
     private readonly IRoutingContext _context;
+
+    /// <summary>
+    /// Agent names from the router are skipped at this length or longer. It used to be 32, which
+    /// also dropped real agent names of 32+ characters, e.g. "Quote Submission Reminder Operator" (34).
+    /// </summary>
+    public const int MaxAgentNameLength = 100;
 #if DEBUG
     public string Indication => "Routing to the specified AI agent...";
 #else
@@ -30,7 +36,7 @@ public partial class RouteToAgentFn : IFunctionCallback
         var states = _services.GetRequiredService<IConversationStateService>();
 
         // Push original task agent
-        if (!string.IsNullOrEmpty(args.OriginalAgent) && args.OriginalAgent.Length < 32)
+        if (!string.IsNullOrEmpty(args.OriginalAgent) && args.OriginalAgent.Length < MaxAgentNameLength)
         {
             // Correct user goal agent to keep orignal task
             var goalAgentInState = states.GetState(StateConst.USER_GOAL_AGENT, string.Empty);
@@ -49,7 +55,7 @@ public partial class RouteToAgentFn : IFunctionCallback
         }
 
         // Push next action agent
-        if (!string.IsNullOrEmpty(args.AgentName) && args.AgentName.Length < 32)
+        if (!string.IsNullOrEmpty(args.AgentName) && args.AgentName.Length < MaxAgentNameLength)
         {
             await _context.Push(args.AgentName, args.NextActionReason);
             states.SetState(StateConst.NEXT_ACTION_AGENT, args.AgentName, isNeedVersion: true);
