@@ -33,9 +33,10 @@ public class ChatCompletionProvider : global::BotSharp.Plugin.OpenAI.Providers.C
             options.Patch.Set("$.thinking"u8, BinaryData.FromBytes(thinking));
         }
 
-        if (parameters?.TryGetValue("EffortLevel", out var parameter) == true)
+        if (options.ReasoningEffortLevel is { } requested &&
+            parameters?.TryGetValue("EffortLevel", out var parameter) == true)
         {
-            var effort = LlmUtility.VerifyModelParameter(options.ReasoningEffortLevel?.ToString(), parameter.Default, parameter.Options);
+            var effort = LlmUtility.VerifyModelParameter(requested.ToString(), parameter.Default, parameter.Options);
             options.ReasoningEffortLevel = string.IsNullOrEmpty(effort) ? null : new ChatReasoningEffortLevel(effort);
         }
 

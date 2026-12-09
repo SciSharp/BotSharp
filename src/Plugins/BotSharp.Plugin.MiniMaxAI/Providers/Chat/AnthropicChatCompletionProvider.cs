@@ -31,6 +31,11 @@ public class AnthropicChatCompletionProvider : global::BotSharp.Plugin.Anthropic
             requested = config.ReasoningEffortLevel;
         }
 
+        if (string.Equals(requested, "disable", StringComparison.OrdinalIgnoreCase))
+        {
+            return new MessageParameters();
+        }
+
         var effort = LlmUtility.VerifyModelParameter(requested, parameter.Default, parameter.Options);
         return string.IsNullOrEmpty(effort) ? new MessageParameters() : new MiniMaxMessageParameters(effort);
     }

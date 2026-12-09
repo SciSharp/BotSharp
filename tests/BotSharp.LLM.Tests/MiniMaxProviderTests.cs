@@ -114,7 +114,8 @@ public class MiniMaxProviderTests
     [InlineData("xhigh", "xhigh")]
     [InlineData("max", "max")]
     [InlineData("none", "max")]
-    public void AnthropicMessagesCarryConfiguredEffortAlongsideTools(string? requested, string expected)
+    [InlineData("disable", null)]
+    public void AnthropicMessagesCarryConfiguredEffortAlongsideTools(string? requested, string? expected)
     {
         var configuration = new ConfigurationBuilder()
             .SetBasePath(AppContext.BaseDirectory)
@@ -133,7 +134,7 @@ public class MiniMaxProviderTests
             parameters.Tools = [new Anthropic.SDK.Common.Function("lookup_color", "Read a color.", new JsonObject())];
             var body = JsonSerializer.SerializeToElement((object)parameters, options);
             body.GetProperty("tools")[0].GetProperty("name").GetString().ShouldBe("lookup_color");
-            if (model.Id is "MiniMax-M4" or "MiniMax-M3.1-Flash")
+            if (expected != null && model.Id is ("MiniMax-M4" or "MiniMax-M3.1-Flash"))
             {
                 body.EnumerateObject().Count(p => p.Name == "output_config").ShouldBe(1);
                 body.GetProperty("output_config").GetProperty("effort").GetString().ShouldBe(expected);
@@ -143,6 +144,32 @@ public class MiniMaxProviderTests
                 body.TryGetProperty("output_config", out _).ShouldBeFalse();
             }
         }
+    }
+
+    [Fact]
+    public void ChatKeepsEffortOmittedWhenTheBaseProviderClearsIt()
+    {
+        var configuration = new ConfigurationBuilder()
+            .SetBasePath(AppContext.BaseDirectory)
+            .AddJsonFile("WebStarter.appsettings.json")
+            .Build();
+        var models = configuration.GetSection("LlmProviders").Get<List<LlmProviderSetting>>()!;
+        var model = models.Single(p => p.Provider == "minimax").Models.Single(m => m.Id == "MiniMax-M4");
+        using var services = new ServiceCollection().BuildServiceProvider();
+        var adapter = new TestChatProvider(services);
+        var options = new global::OpenAI.Chat.ChatCompletionOptions();
+        adapter.Configure(options, model);
+#pragma warning disable OPENAI001
+        options.ReasoningEffortLevel.ShouldBeNull();
+#pragma warning restore OPENAI001
+    }
+
+    private sealed class TestChatProvider(IServiceProvider services) : ChatCompletionProvider(
+        NullLogger<BotSharp.Plugin.OpenAI.Providers.Chat.ChatCompletionProvider>.Instance,
+        services, new NullConversationStateService(), null!)
+    {
+        public void Configure(global::OpenAI.Chat.ChatCompletionOptions options, LlmModelSetting model) =>
+            ConfigureChatCompletionOptions(options, model);
     }
 
     private sealed class TestAnthropicProvider(IServiceProvider services) : AnthropicChatCompletionProvider(
