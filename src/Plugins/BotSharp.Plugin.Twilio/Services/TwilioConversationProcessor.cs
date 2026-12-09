@@ -6,6 +6,7 @@ using BotSharp.Abstraction.Routing;
 using BotSharp.Core.Infrastructures;
 using BotSharp.Plugin.Twilio.Interfaces;
 using BotSharp.Plugin.Twilio.Models;
+using BotSharp.Plugin.Twilio.Models.Relay;
 using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
 using Task = System.Threading.Tasks.Task;
@@ -59,9 +60,16 @@ public static class TwilioConversationProcessor
             {
                 ChatEvent.OnIndicationReceived, async data =>
                 {
-                    if (callbacks?.OnIndication != null && !string.IsNullOrEmpty(data.Data.Indication))
+                    if (string.IsNullOrEmpty(data.Data.Indication))
                     {
-                        await callbacks.OnIndication(data.Data.Indication);
+                        return;
+                    }
+                    // A tool's indication is kept once said; a line a flow pushes on the caller's message, it keeps itself
+                    var fromTool = data.Data.Role == AgentRole.Function || !string.IsNullOrEmpty(data.Data.FunctionName);
+                    var say = fromTool ? callbacks?.OnToolIndication ?? callbacks?.OnIndication : callbacks?.OnIndication;
+                    if (say != null)
+                    {
+                        await say(data.Data.Indication);
                     }
                 }
             }
@@ -106,8 +114,11 @@ public static class TwilioConversationProcessor
             }
         }
 
+        var twilio = sp.GetRequiredService<TwilioService>();
         if (callbacks != null)
         {
+            // On ConversationRelay the hang-up and transfer tools leave the handoff to the session (PendingRelayHandoff)
+            twilio.RelayCarriesOutHandoffs = callbacks.CarriesOutHandoffs;
             // Read live while the turn runs, so a tool that turns it on (a confirmation number coming up) covers what
             // the agent says after it in the same turn
             callbacks.KeepUninterrupted = () => conv.States.GetState(ConversationRelayStates.KeepUninterrupted) == "true";
@@ -157,17 +168,33 @@ public static class TwilioConversationProcessor
                     // Said while the agent worked on the reply: the reply is appended once this returns, so they go in
                     // ahead of it
                     await KeepSaidLines(sp, message.AgentId, message.ConversationId, inputMsg.MessageId,
-                        ConversationRelayLabels.Filler, callbacks?.TakeFillers() ?? []);
+                        callbacks?.TakeSaidLines() ?? []);
+                    // A hang-up or transfer left to the session: its line is the reply, said and kept as one. The tool's
+                    // result (a hang-up's reason) stays the record of the call.
+                    var handoff = callbacks != null ? twilio.PendingRelayHandoff : null;
+                    if (handoff != null)
+                    {
+                        ReplaceReply(msg, handoff.Line);
+                    }
+                    var hangsUp = handoff?.Action == ConversationRelayHandoff.HangUp || (msg.Instruction?.ConversationEnd ?? false);
+                    var transfers = handoff?.Action == ConversationRelayHandoff.Transfer
+                        || string.Equals("human_intervention_needed", msg.FunctionName);
+                    if (callbacks != null)
+                    {
+                        callbacks.EndsCall = hangsUp || transfers;
+                    }
                     // What the caller is told, which a rewrite below must not change
                     var spoken = msg.Content;
                     RewriteForHistory(msg, callbacks);
                     reply = new AssistantMessage()
                     {
-                        ConversationEnd = msg.Instruction?.ConversationEnd ?? false,
-                        HumanIntervationNeeded = string.Equals("human_intervention_needed", msg.FunctionName),
+                        ConversationEnd = hangsUp,
+                        HumanIntervationNeeded = transfers,
+                        TransferTo = handoff?.TransferTo,
                         Content = spoken,
                         MessageId = msg.MessageId,
-                        KeepUninterrupted = callbacks?.KeepUninterrupted?.Invoke() ?? false,
+                        // The call ends once it has played: the caller can't cut it off, as the audio played on a redirect
+                        KeepUninterrupted = handoff != null || (callbacks?.KeepUninterrupted?.Invoke() ?? false),
                         QuietWait = conv.States.GetState(ConversationRelayStates.QuietWait) == "true",
                         GoodbyeOnSilence = conv.States.GetState(ConversationRelayStates.GoodbyeOnSilence) is { Length: > 0 } goodbye
                             ? goodbye : null
@@ -203,12 +230,17 @@ public static class TwilioConversationProcessor
             return;
         }
 
+        ReplaceReply(msg, stored);
+    }
+
+    private static void ReplaceReply(RoleDialogModel msg, string content)
+    {
         // Kept in step only where it is the reply itself; a rich message the model refined is left alone
         if (msg.RichContent?.Message != null && msg.RichContent.Message.Text == msg.Content)
         {
-            msg.RichContent.Message.Text = stored;
+            msg.RichContent.Message.Text = content;
         }
-        msg.Content = stored;
+        msg.Content = content;
     }
 
     /// <summary>
@@ -257,8 +289,16 @@ public static class TwilioConversationProcessor
     /// </summary>
     /// <param name="messageId">The caller message the lines go with; null gives each line a message of its own</param>
     /// <param name="label">What the lines were (<see cref="ConversationRelayLabels"/>), kept as their MessageLabel</param>
-    public static async Task KeepSaidLines(IServiceProvider sp, string agentId, string conversationId, string? messageId,
+    public static Task KeepSaidLines(IServiceProvider sp, string agentId, string conversationId, string? messageId,
         string label, IReadOnlyCollection<(string Text, DateTime SaidUtc)> lines)
+    {
+        return KeepSaidLines(sp, agentId, conversationId, messageId,
+            lines.Select(line => (line.Text, line.SaidUtc, label)).ToList());
+    }
+
+    /// <param name="lines">The lines, each with what it was (<see cref="ConversationRelayLabels"/>), oldest first</param>
+    public static async Task KeepSaidLines(IServiceProvider sp, string agentId, string conversationId, string? messageId,
+        IReadOnlyCollection<(string Text, DateTime SaidUtc, string Label)> lines)
     {
         if (lines.Count == 0)
         {
@@ -269,7 +309,7 @@ public static class TwilioConversationProcessor
         {
             CurrentAgentId = agentId,
             MessageId = messageId ?? Guid.NewGuid().ToString(),
-            MessageLabel = label,
+            MessageLabel = line.Label,
             CreatedAt = line.SaidUtc,
             ExcludeFromContext = true
         }).ToList();

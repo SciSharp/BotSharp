@@ -12,6 +12,11 @@ public static class ConversationRelayLabels
     public const string Filler = "twilio_relay_filler";
 
     /// <summary>
+    /// A tool's indication, said as the tool started ("Reading work order")
+    /// </summary>
+    public const string Indication = "twilio_relay_indication";
+
+    /// <summary>
     /// Said to a caller gone quiet: the last question asked again ("Sorry, I didn't catch that. ..."), "Are you still
     /// there?", or "Sorry, can you say it again?"; while the flow waits quietly, the soft check-in ("I'm still here
     /// whenever you're ready."). It checks the caller is there, so it is no line of the agent's to say again when they ask

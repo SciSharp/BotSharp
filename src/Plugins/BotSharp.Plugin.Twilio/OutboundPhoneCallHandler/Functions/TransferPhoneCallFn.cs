@@ -3,6 +3,7 @@ using BotSharp.Abstraction.Options;
 using BotSharp.Abstraction.Routing;
 using BotSharp.Core.Infrastructures;
 using BotSharp.Plugin.Twilio.Models;
+using BotSharp.Plugin.Twilio.Models.Relay;
 using BotSharp.Plugin.Twilio.OutboundPhoneCallHandler.LlmContexts;
 using BotSharp.Plugin.Twilio.Services;
 
@@ -30,6 +31,21 @@ public class TransferPhoneCallFn : IFunctionCallback
         _twilioSetting = twilioSetting;
     }
 
+    /// <summary>
+    /// Nothing is announced when the ConversationRelay session carries out the transfer: the caller hears its line instead
+    /// </summary>
+    /// <remarks>
+    /// Said just before the line, "Transferring the active line" would announce the same transfer twice, the first time in
+    /// words no person on the call would use.
+    /// </remarks>
+    public System.Threading.Tasks.Task<string> GetIndication(RoleDialogModel message)
+    {
+        var indication = _services.GetRequiredService<TwilioService>().RelayCarriesOutHandoffs
+            ? string.Empty
+            : message.Indication ?? Indication;
+        return System.Threading.Tasks.Task.FromResult(indication);
+    }
+
     public async Task<bool> Execute(RoleDialogModel message)
     {
         var args = JsonSerializer.Deserialize<ForwardPhoneCallArgs>(message.FunctionArgs, _options.JsonSerializerOptions);
@@ -50,8 +66,20 @@ public class TransferPhoneCallFn : IFunctionCallback
         var twilio = _services.GetRequiredService<TwilioService>();
 
         // A hang-up or transfer is already under way: keep it rather than replace it
-        if (twilio.PendingRedirect != null)
+        if (twilio.HandoffPending)
         {
+            return true;
+        }
+
+        // On a ConversationRelay call the session says the line in the call's voice, keeps it as the reply, and puts the call
+        // through once it has played, whether the model or a flow's code asked. The turn ends here: the model's reply after
+        // the transfer would be said to no one.
+        if (twilio.RelayCarriesOutHandoffs)
+        {
+            var line = args.TransitionMessage ?? string.Empty;
+            twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.Transfer, line, args.PhoneNumber);
+            message.Content = line;
+            message.StopCompletion = true;
             return true;
         }
 

@@ -2,6 +2,7 @@ using BotSharp.Abstraction.Files;
 using BotSharp.Abstraction.Routing;
 using BotSharp.Core.Infrastructures;
 using BotSharp.Plugin.Twilio.Models;
+using BotSharp.Plugin.Twilio.Models.Relay;
 using BotSharp.Plugin.Twilio.OutboundPhoneCallHandler.LlmContexts;
 using BotSharp.Plugin.Twilio.Services;
 
@@ -45,8 +46,19 @@ public class HangupPhoneCallFn : IFunctionCallback
         var twilio = _services.GetRequiredService<TwilioService>();
 
         // A hang-up or transfer is already under way: keep it rather than replace it
-        if (twilio.PendingRedirect != null)
+        if (twilio.HandoffPending)
         {
+            return true;
+        }
+
+        // On a ConversationRelay call the session says the line in the call's voice, keeps it as the reply, and hangs up once
+        // it has played, whether the model or a flow's code asked. The call is not redirected: no audio file is made, and the
+        // reason stays the tool's result, a record only. Without a line the session just hangs up.
+        if (twilio.RelayCarriesOutHandoffs)
+        {
+            twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.HangUp, args.ResponseContent ?? string.Empty);
+            message.Content = args.Reason;
+            message.StopCompletion = true;
             return true;
         }
 

@@ -4,6 +4,13 @@ namespace BotSharp.Plugin.Twilio.Models
     {
         public bool ConversationEnd { get; set; }
         public bool HumanIntervationNeeded { get; set; }
+
+        /// <summary>
+        /// With <see cref="HumanIntervationNeeded"/>, the number the call is put through to; null for the CSR line
+        /// (TwilioSetting.CsrAgentNumber)
+        /// </summary>
+        public string? TransferTo { get; set; }
+
         public string Content { get; set; }
         public string MessageId { get; set; }
         public string? SpeechFileName { get; set; }

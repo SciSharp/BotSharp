@@ -632,10 +632,14 @@ public class ConversationRelaySession
         while (true)
         {
             var stream = _relay.StreamReplies;
-            var callbacks = new AgentTurnCallbacks
+            AgentTurnCallbacks callbacks = null!;
+            callbacks = new AgentTurnCallbacks
             {
-                OnIndication = SpeakToolIndicationAsync,
+                OnIndication = indication => SpeakToolIndicationAsync(indication, keepAs: null),
+                // Noted on this turn's callbacks, which the turn takes as it stores its reply
+                OnToolIndication = indication => SpeakToolIndicationAsync(indication, keepAs: callbacks),
                 OnTurnStarted = ReadFlowAtTurnStartAsync,
+                CarriesOutHandoffs = true,
                 OnStreamText = stream ? StreamTextAsync : null,
                 OnStreamStarted = stream ? StartStreamAsync : null,
                 // A line said before a slow tool ("Okay, that's everything I need") is spoken now, and the watchdog
@@ -778,7 +782,8 @@ public class ConversationRelaySession
             }
 
             // Noted once the send lock is held, as it goes out: an interrupt of something said before it isn't its
-            var unstreamed = Speech(GetUnstreamedText(reply.Content));
+            var endsCall = reply.ConversationEnd || reply.HumanIntervationNeeded;
+            var unstreamed = Speech(GetUnstreamedText(reply.Content, endsCall));
             await SpeakAsync(unstreamed, canSpeak: () =>
             {
                 _afterTurnLine = unstreamed;
@@ -790,7 +795,7 @@ public class ConversationRelaySession
             }, keepUninterrupted: reply.KeepUninterrupted);
             if (reply.HumanIntervationNeeded)
             {
-                await EndAsync(ConversationRelayHandoff.Transfer);
+                await EndAsync(ConversationRelayHandoff.Transfer, reply.TransferTo);
                 return;
             }
             if (reply.ConversationEnd)
@@ -1289,14 +1294,14 @@ public class ConversationRelaySession
     }
 
     /// <summary>
-    /// Keeps the fillers of a turn that it didn't keep itself: it failed, ran past its time, or stored no reply. Call once
-    /// the turn can say nothing more.
+    /// Keeps the fillers and tool indications of a turn that it didn't keep itself: it failed, ran past its time, or stored
+    /// no reply. Call once the turn can say nothing more.
     /// </summary>
     private async Task KeepFillersLeftAsync(AgentTurnCallbacks callbacks)
     {
-        foreach (var (text, saidUtc) in callbacks.TakeFillers())
+        foreach (var (text, saidUtc, label) in callbacks.TakeSaidLines())
         {
-            await KeepSaidAsync(text, ConversationRelayLabels.Filler, saidUtc);
+            await KeepSaidAsync(text, label, saidUtc);
         }
     }
 
@@ -1491,6 +1496,9 @@ public class ConversationRelaySession
     /// heard, and so is one the call ended before: the caller hung up while the agent worked, or the turn ran past
     /// AiResponseTimeoutSeconds and the session apologized and hung up (it came back after the apology, and the history
     /// showed it as said).
+    /// A reply that hangs up or transfers the call (<see cref="AgentTurnCallbacks.EndsCall"/>) is said whatever the caller
+    /// said meanwhile, so going on talking doesn't mark it; the call ending first does, as its line is said only after
+    /// what the turn streamed.
     /// </remarks>
     private string MarkWhatTheCallerCutOff(string content)
     {
@@ -1499,14 +1507,15 @@ public class ConversationRelaySession
         string? heard;
         lock (_sync)
         {
-            if (_superseded)
+            var endsCall = _turnCallbacks?.EndsCall == true;
+            if (_superseded && !endsCall)
             {
                 return final.Length == 0
                     ? "[the caller went on talking before anything was said]"
                     : $"[the caller went on talking before this was said; they did not hear: \"{final}\"]";
             }
             // Nothing of it went out before the call ended, and nothing is said once it has (SpeakAsync)
-            if (_ended && !_streamedThisTurn && final.Length > 0)
+            if (_ended && (!_streamedThisTurn || endsCall) && final.Length > 0)
             {
                 return $"[the call ended before this was said; the caller did not hear: \"{final}\"]";
             }
@@ -1550,7 +1559,9 @@ public class ConversationRelaySession
     /// The part of the final reply that was not streamed. Normally nothing; the whole reply when it is not
     /// what the model streamed last, e.g. text set by a tool, or a reply rewritten after the model wrote it.
     /// </summary>
-    private string GetUnstreamedText(string? reply)
+    /// <param name="endsCall">The reply hangs up or transfers the call: its line is said even when the caller cut into what
+    /// the turn streamed, since no turn comes next to answer them</param>
+    private string GetUnstreamedText(string? reply, bool endsCall = false)
     {
         var final = reply?.Trim() ?? string.Empty;
         string streamed;
@@ -1563,7 +1574,7 @@ public class ConversationRelaySession
             if (_dropStream)
             {
                 // The caller cut in; their words come next as a new turn
-                return string.Empty;
+                return endsCall ? final : string.Empty;
             }
             streamed = _lastStreamSegment.Trim();
         }
@@ -1593,7 +1604,9 @@ public class ConversationRelaySession
         }
     }
 
-    private async Task SpeakToolIndicationAsync(string indication)
+    /// <param name="keepAs">The turn whose history keeps what was said of a tool's indication; null keeps nothing (a flow
+    /// that says a line through the hub keeps it itself)</param>
+    private async Task SpeakToolIndicationAsync(string indication, AgentTurnCallbacks? keepAs)
     {
         MarkToolCalled();
         lock (_sync)
@@ -1604,7 +1617,14 @@ public class ConversationRelaySession
                 return;
             }
         }
-        await SpeakIndicationAsync(indication);
+        var said = await SpeakIndicationAsync(indication);
+        if (keepAs != null)
+        {
+            foreach (var text in said)
+            {
+                keepAs.NoteIndicationSaid(text);
+            }
+        }
     }
 
     private async Task CloseUtteranceBeforeToolAsync()
@@ -1623,42 +1643,50 @@ public class ConversationRelaySession
     /// into them with no words after it, so the caller heard neither (dev call 4bcd88e1); the reply after them, kept
     /// uninterrupted, played whole.
     /// </remarks>
-    private async Task SpeakIndicationAsync(string indication)
+    /// <returns>The text of each part that went out, in order; a recording played has no text and is left out</returns>
+    private async Task<List<string>> SpeakIndicationAsync(string indication)
     {
         await CloseUtteranceAsync();
         var keep = ReadKeepUninterrupted();
+        var said = new List<string>();
         foreach (var segment in indication.Split('|'))
         {
             var text = segment.Trim();
             if (text.StartsWith('#'))
             {
-                await SpeakPromptAsync(text.Substring(1), fallbackText: null);
+                if (await SpeakPromptAsync(text.Substring(1), fallbackText: null) is { } promptText)
+                {
+                    said.Add(promptText);
+                }
             }
-            else
+            else if (await SpeakAsync(text, keepUninterrupted: keep))
             {
-                await SpeakAsync(text, keepUninterrupted: keep);
+                said.Add(text);
             }
         }
+        return said;
     }
 
     /// <summary>
     /// Speaks a prerecorded prompt's configured text so the voice matches; without one, plays the recording.
     /// </summary>
     /// <param name="canSpeak">Extra condition, checked under <see cref="_sync"/> once the send lock is held</param>
-    private async Task SpeakPromptAsync(string name, string? fallbackText, Func<bool>? canSpeak = null)
+    /// <returns>The text said; null when nothing went out, or a recording was played</returns>
+    private async Task<string?> SpeakPromptAsync(string name, string? fallbackText, Func<bool>? canSpeak = null)
     {
         if (_settings.PromptTexts.TryGetValue(name, out var text) && !string.IsNullOrWhiteSpace(text))
         {
-            await SpeakAsync(text, canSpeak);
+            return await SpeakAsync(text, canSpeak) ? text : null;
         }
         else if (fallbackText != null)
         {
-            await SpeakAsync(fallbackText, canSpeak);
+            return await SpeakAsync(fallbackText, canSpeak) ? fallbackText : null;
         }
         else
         {
             await SpeakIfAsync(() => !_ended && (canSpeak?.Invoke() ?? true),
                 new { type = "play", source = $"{_settings.CallbackHost}/twilio/{name}.mp3" }, TimeSpan.FromSeconds(3));
+            return null;
         }
     }
 
@@ -1704,7 +1732,8 @@ public class ConversationRelaySession
         }, payload);
     }
 
-    private async Task EndAsync(string action)
+    /// <param name="transferTo">For a transfer, the number to put the call through to; null for the CSR line</param>
+    private async Task EndAsync(string action, string? transferTo = null)
     {
         lock (_sync)
         {
@@ -1715,15 +1744,19 @@ public class ConversationRelaySession
             _ended = true;
         }
 
-        await SendEndAsync(action);
+        await SendEndAsync(action, transferTo);
     }
 
     /// <summary>
-    /// Tells Twilio to end the session; the caller has already marked the session ended.
+    /// Tells Twilio to end the session; the caller has already marked the session ended. Twilio acts on it once what is
+    /// queued has played, and hands the action callback the handoff data.
     /// </summary>
-    private async Task SendEndAsync(string action)
+    private async Task SendEndAsync(string action, string? transferTo = null)
     {
-        await SendAsync(new { type = "end", handoffData = JsonSerializer.Serialize(new { action }) });
+        var handoff = transferTo == null
+            ? JsonSerializer.Serialize(new { action })
+            : JsonSerializer.Serialize(new { action, transferTo });
+        await SendAsync(new { type = "end", handoffData = handoff });
     }
 
     private record PendingInput(string Content, string? Digits, DateTime ReceivedUtc);
