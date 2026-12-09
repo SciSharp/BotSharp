@@ -61,6 +61,12 @@ public class AgentTurnCallbacks
     public string? LastReplyLine { get; set; }
     public string? LastReplyHeard { get; set; }
 
+    /// <summary>
+    /// With <see cref="LastReplyLine"/>, none of the line ever played: the caller went on talking before it went out (the
+    /// session dropped it, or Twilio did as it came). The history marks it as never said rather than cut into.
+    /// </summary>
+    public bool LastReplyNeverSaid { get; set; }
+
     private readonly List<(string Text, DateTime SaidUtc)> _fillers = [];
 
     /// <summary>

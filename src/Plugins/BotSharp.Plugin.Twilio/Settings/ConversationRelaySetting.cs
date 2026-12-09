@@ -160,6 +160,26 @@ public class ConversationRelaySetting
     public double StuckPlaybackSeconds { get; set; }
 
     /// <summary>
+    /// Seconds the caller must be quiet before a reply goes out, when they started talking again while its turn ran.
+    /// Words they finish meanwhile drop the reply, which the history then marks as never said, and the next turn
+    /// answers them. 0 turns it off. Asks Twilio for partialPrompts and its speaker events, which tell that the caller
+    /// is talking before their words are final.
+    /// </summary>
+    /// <remarks>
+    /// Why: Twilio took a breath mid-sentence for the end of the caller's turn. The reply went out while they went on
+    /// talking, Twilio dropped it before any of it played (an interrupt 0 ms in, with nothing heard), and the history
+    /// had it as a line the caller cut into. 13 of 14 such "cut-ins" on stage call c0268b1f were silent in the recording.
+    /// A reply waits at most <see cref="MaxReplyHoldSeconds"/>. With it on, a line Twilio drops before any of it played
+    /// is marked as never said rather than cut into.
+    /// </remarks>
+    public double HoldReplyWhileCallerTalksSeconds { get; set; }
+
+    /// <summary>
+    /// The longest a reply waits for the caller to go quiet (<see cref="HoldReplyWhileCallerTalksSeconds"/>)
+    /// </summary>
+    public double MaxReplyHoldSeconds { get; set; } = 8;
+
+    /// <summary>
     /// Settings for one agent's calls, by agent id, over the ones above
     /// </summary>
     public Dictionary<string, ConversationRelayAgentSetting> Agents { get; set; } = [];
@@ -188,6 +208,8 @@ public class ConversationRelaySetting
         settings.ResumeAfterCutInSeconds = agent.ResumeAfterCutInSeconds ?? ResumeAfterCutInSeconds;
         settings.DropBackchannelTails = agent.DropBackchannelTails ?? DropBackchannelTails;
         settings.StuckPlaybackSeconds = agent.StuckPlaybackSeconds ?? StuckPlaybackSeconds;
+        settings.HoldReplyWhileCallerTalksSeconds = agent.HoldReplyWhileCallerTalksSeconds ?? HoldReplyWhileCallerTalksSeconds;
+        settings.MaxReplyHoldSeconds = agent.MaxReplyHoldSeconds ?? MaxReplyHoldSeconds;
         return settings;
     }
 

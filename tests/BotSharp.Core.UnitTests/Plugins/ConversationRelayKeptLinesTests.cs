@@ -456,6 +456,122 @@ public class ConversationRelayKeptLinesTests
         await call.HangUpAsync();
     }
 
+    private const string HeldQuestion = "Is the crack near the hinge side or the handle side?";
+
+    private static TwilioSetting HoldingSettings() => Settings(relay =>
+    {
+        relay.ResponseWatchdogIntervals = [];
+        relay.StreamReplies = true;
+        relay.HoldReplyWhileCallerTalksSeconds = 1;
+        relay.MaxReplyHoldSeconds = 8;
+    });
+
+    // Stage call c0268b1f: Twilio ended the caller's turn at a breath, and they went on talking while it ran
+    [Fact]
+    public async Task A_reply_ready_while_the_caller_goes_on_talking_is_dropped_once_they_finish_and_marked_never_said()
+    {
+        var turns = 0;
+        AgentTurnCallbacks? next = null;
+        var call = Call.Start(HoldingSettings(), async (self, callbacks) =>
+        {
+            if (Interlocked.Increment(ref turns) > 1)
+            {
+                next = callbacks;
+                return null;
+            }
+            self.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack", last = false });
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            return new AssistantMessage { Content = HeldQuestion };
+        }, prompt: "It still opens and closes normally.");
+
+        await Task.Delay(TimeSpan.FromMilliseconds(600));
+        call.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack down the front.", last = true });
+        await WaitUntil(() => next != null);
+        await call.HangUpAsync();
+
+        Assert.DoesNotContain(HeldQuestion, call.Socket.SentTexts());
+        Assert.True(next!.LastReplyCutOff);
+        Assert.Equal(HeldQuestion, next.LastReplyLine);
+        Assert.Equal(string.Empty, next.LastReplyHeard);
+        Assert.True(next.LastReplyNeverSaid);
+    }
+
+    [Fact]
+    public async Task A_reply_held_while_the_caller_talks_goes_out_once_they_are_quiet()
+    {
+        var replied = DateTime.MaxValue;
+        var call = Call.Start(HoldingSettings(), async (self, callbacks) =>
+        {
+            self.Socket.Receive(new { type = "prompt", voicePrompt = "Uh", last = false });
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            replied = DateTime.UtcNow;
+            return new AssistantMessage { Content = HeldQuestion };
+        });
+
+        await WaitUntil(() => call.Socket.SentTexts().Contains(HeldQuestion));
+        var waited = DateTime.UtcNow - replied;
+        await call.HangUpAsync();
+
+        // Quiet for a second since the partial words, which came 0.2 s before the reply was ready
+        Assert.True(waited >= TimeSpan.FromSeconds(0.6), $"Went out {waited.TotalSeconds:0.00} s after the reply was ready.");
+    }
+
+    [Fact]
+    public async Task A_reply_goes_out_at_once_when_the_caller_said_nothing_since_the_turn_started()
+    {
+        var replied = DateTime.MaxValue;
+        var call = Call.Start(HoldingSettings(), (self, callbacks) =>
+        {
+            replied = DateTime.UtcNow;
+            return Task.FromResult<AssistantMessage?>(new AssistantMessage { Content = HeldQuestion });
+        });
+
+        await WaitUntil(() => call.Socket.SentTexts().Contains(HeldQuestion));
+        var waited = DateTime.UtcNow - replied;
+        await call.HangUpAsync();
+
+        Assert.True(waited < TimeSpan.FromSeconds(0.5), $"Went out {waited.TotalSeconds:0.00} s after the reply was ready.");
+    }
+
+    [Fact]
+    public async Task A_line_Twilio_drops_as_it_comes_while_the_caller_talks_is_marked_never_said_not_cut_into()
+    {
+        var turns = 0;
+        AgentTurnCallbacks? next = null;
+        var call = Call.Start(HoldingSettings(), (self, callbacks) =>
+        {
+            if (Interlocked.Increment(ref turns) > 1)
+            {
+                next = callbacks;
+                return Task.FromResult<AssistantMessage?>(null);
+            }
+            return Task.FromResult<AssistantMessage?>(new AssistantMessage { Content = HeldQuestion });
+        });
+
+        await WaitUntil(() => call.Socket.SentTexts().Contains(HeldQuestion));
+        call.Socket.Receive(new { type = "info", name = "clientSpeaking", value = "on" });
+        call.Socket.Receive(new { type = "interrupt", utteranceUntilInterrupt = "", durationUntilInterruptMs = "0" });
+        call.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack down the front.", last = true });
+        await WaitUntil(() => next != null);
+        await call.HangUpAsync();
+
+        Assert.True(next!.LastReplyCutOff);
+        Assert.Equal(HeldQuestion, next.LastReplyLine);
+        Assert.Equal(string.Empty, next.LastReplyHeard);
+        Assert.True(next.LastReplyNeverSaid);
+    }
+
+    [Fact]
+    public void A_stored_reply_is_marked_never_said_once()
+    {
+        var marked = ConversationRelayCutIn.MarkStoredNeverSaid("Got it. " + HeldQuestion, HeldQuestion);
+
+        Assert.Equal($"Got it. [the caller went on talking before this was said; they did not hear: \"{HeldQuestion}\"]", marked);
+        Assert.Null(ConversationRelayCutIn.MarkStoredNeverSaid(marked!, HeldQuestion));
+        Assert.Null(ConversationRelayCutIn.MarkStoredNeverSaid("Something else.", HeldQuestion));
+        Assert.Null(ConversationRelayCutIn.MarkStored(marked!, HeldQuestion, string.Empty));
+    }
+
     // Idempotent, as a speech hook must be
     private static string SpokenForm(string text) =>
         Regex.Replace(text.Replace("B16649128", "B 1 6 6 4 9 1 2 8"), @"\bLn\b", "Lane");

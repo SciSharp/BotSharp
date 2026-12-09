@@ -24,4 +24,6 @@ public class ConversationRelayAgentSetting
     public double? ResumeAfterCutInSeconds { get; set; }
     public bool? DropBackchannelTails { get; set; }
     public double? StuckPlaybackSeconds { get; set; }
+    public double? HoldReplyWhileCallerTalksSeconds { get; set; }
+    public double? MaxReplyHoldSeconds { get; set; }
 }

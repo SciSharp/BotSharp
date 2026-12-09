@@ -142,6 +142,16 @@ public class ConversationRelaySession
 
     // Twilio's speaker events (the events attribute with speaker-events): whether it last said the agent is speaking
     private bool _agentSpeaking;
+    // Whether Twilio last said the caller is speaking, and when the caller was last heard talking (that event, or a
+    // partial transcript with words): what a reply waits on (HoldReplyWhileCallerTalksSeconds)
+    private bool _callerSpeaking;
+    private DateTime _callerTalkedUtc = DateTime.MinValue;
+    // A reply dropped as the caller finished more words while it waited (HoldWhileCallerTalksAsync): the next turn marks
+    // it as never said
+    private string? _droppedReply;
+    // The interrupt that landed on the last line said after its turn came before any of it played, with the caller
+    // talking (HoldReplyWhileCallerTalksSeconds): it was never said rather than cut into
+    private bool _afterTurnLineNeverPlayed;
     // The lines said since Twilio last said the playback stopped (all of it played, or the caller cut in), with whether
     // each went out to play to the end and when: the ones to say again on a new session if the playback gets stuck
     // (ReconnectIfStuckAsync). Not fillers or idle prompts, which were about a moment that has passed. Kept only while
@@ -328,6 +338,18 @@ public class ConversationRelaySession
             case "info":
                 // Twilio's speaker events. One "on" and one "off" cover everything played back to back, however many lines
                 // went out meanwhile: at "off" all of it has played.
+                if (GetString(root, "name") == "clientSpeaking")
+                {
+                    lock (_sync)
+                    {
+                        _callerSpeaking = GetString(root, "value") == "on";
+                        // Only "on" says they talk: an "off" for the words that started the turn may come after it started
+                        if (_callerSpeaking)
+                        {
+                            _callerTalkedUtc = DateTime.UtcNow;
+                        }
+                    }
+                }
                 if (GetString(root, "name") == "agentSpeaking")
                 {
                     lock (_sync)
@@ -361,6 +383,7 @@ public class ConversationRelaySession
                         lock (_sync)
                         {
                             _quietSinceUtc = DateTime.UtcNow;
+                            _callerTalkedUtc = _quietSinceUtc;
                             _activity++;
                         }
                     }
@@ -424,6 +447,13 @@ public class ConversationRelaySession
                     {
                         _cutAfterTurn = true;
                         _heardOfAfterTurnLine = HeardOfAfterTurnLine(heard);
+                        // Stopped 0 ms in with nothing played, the caller talking since the line went out: Twilio dropped it
+                        // as it came, as the caller was speaking. Why: the history had such lines as cut into, which the
+                        // recording of stage call c0268b1f shows were never heard at all.
+                        _afterTurnLineNeverPlayed = _relay.HoldReplyWhileCallerTalksSeconds > 0
+                            && _heardOfAfterTurnLine == string.Empty
+                            && GetString(root, "durationUntilInterruptMs") is "0" or null
+                            && (_callerSpeaking || _callerTalkedUtc >= _afterTurnLineSentUtc - TimeSpan.FromSeconds(_relay.HoldReplyWhileCallerTalksSeconds));
                     }
 
                     // A few words of the line heard and what the caller says next answers it, however soon it comes.
@@ -697,9 +727,20 @@ public class ConversationRelaySession
                 {
                     callbacks.LastReplyLine = _afterTurnLine;
                     callbacks.LastReplyHeard = _heardOfAfterTurnLine;
+                    callbacks.LastReplyNeverSaid = _afterTurnLineNeverPlayed;
+                }
+                // The last reply never went out: the caller went on talking while it waited (HoldWhileCallerTalksAsync)
+                if (_droppedReply != null)
+                {
+                    callbacks.LastReplyCutOff = true;
+                    callbacks.LastReplyLine = _droppedReply;
+                    callbacks.LastReplyHeard = string.Empty;
+                    callbacks.LastReplyNeverSaid = true;
+                    _droppedReply = null;
                 }
                 _cutAfterTurn = false;
                 _heardOfAfterTurnLine = null;
+                _afterTurnLineNeverPlayed = false;
                 // Set with the flags above, so caller input arriving now never sees the last turn's callbacks
                 _turnCallbacks = callbacks;
             }
@@ -773,6 +814,14 @@ public class ConversationRelaySession
             }
             // A transfer or hang-up still goes ahead: the caller's next words would not change it
             if (superseded && !reply.ConversationEnd && !reply.HumanIntervationNeeded)
+            {
+                continue;
+            }
+
+            // The caller started talking again while the turn ran: the reply waits until they are quiet, and is dropped
+            // when they finish more words meanwhile, which the next turn answers
+            if (!reply.ConversationEnd && !reply.HumanIntervationNeeded && !reply.KeepUninterrupted
+                && await HoldWhileCallerTalksAsync(GetUnstreamedText(reply.Content)))
             {
                 continue;
             }
@@ -856,6 +905,67 @@ public class ConversationRelaySession
                 return true;
             },
             new { type = "text", token = text, last = true }, EstimateSpeech(text.Length));
+    }
+
+    /// <summary>
+    /// Holds a reply that is about to go out while the caller talks, when they started talking again after its turn
+    /// started (HoldReplyWhileCallerTalksSeconds). Whether it was dropped: the caller finished more words while it waited
+    /// (or had already), and those are answered next, with the reply marked as never said.
+    /// </summary>
+    /// <param name="line">The reply as the history keeps it, less what was streamed</param>
+    /// <remarks>
+    /// Why: Twilio took a breath mid-sentence for the end of the caller's turn, the reply went out while they went on, and
+    /// Twilio dropped it before any of it played. The caller heard nothing, while the history had it as cut into (stage
+    /// call c0268b1f: one question "cut into" 13 times, silent in the recording each time). Superseding the turn
+    /// (<see cref="CanSupersede"/>) can't catch it: the rest of their words came in seconds after the reply was ready.
+    /// A reply part of which was streamed already goes on: the caller heard its start.
+    /// </remarks>
+    private async Task<bool> HoldWhileCallerTalksAsync(string? line)
+    {
+        if (_relay.HoldReplyWhileCallerTalksSeconds <= 0 || string.IsNullOrWhiteSpace(line))
+        {
+            return false;
+        }
+
+        var quiet = TimeSpan.FromSeconds(_relay.HoldReplyWhileCallerTalksSeconds);
+        var giveUpUtc = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Max(0, _relay.MaxReplyHoldSeconds));
+        var held = false;
+        while (true)
+        {
+            lock (_sync)
+            {
+                if (_ended || _streamedThisTurn || _callerTalkedUtc < _turnStartedUtc)
+                {
+                    return false;
+                }
+                if (_pendingInputs.Count > 0)
+                {
+                    _droppedReply = line.Trim();
+                    break;
+                }
+                var now = DateTime.UtcNow;
+                if (!_callerSpeaking && now - _callerTalkedUtc >= quiet || now >= giveUpUtc)
+                {
+                    if (held)
+                    {
+                        _logger.LogInformation($"Caller went quiet in conversation {_conversationId}" +
+                            (now >= giveUpUtc ? $" or the reply waited {_relay.MaxReplyHoldSeconds} s" : string.Empty) +
+                            "; saying the reply held for them.");
+                    }
+                    return false;
+                }
+            }
+            if (!held)
+            {
+                held = true;
+                _logger.LogInformation($"Caller is talking again in conversation {_conversationId}; holding the reply until they are quiet.");
+            }
+            await Task.Delay(WatchdogPollInterval);
+        }
+
+        _logger.LogInformation($"Caller went on talking before the agent's reply went out in conversation {_conversationId}; " +
+            "dropping that reply and answering what they said.");
+        return true;
     }
 
     /// <summary>
@@ -1503,7 +1613,7 @@ public class ConversationRelaySession
             {
                 return final.Length == 0
                     ? "[the caller went on talking before anything was said]"
-                    : $"[the caller went on talking before this was said; they did not hear: \"{final}\"]";
+                    : ConversationRelayCutIn.MarkNeverSaid(final);
             }
             // Nothing of it went out before the call ended, and nothing is said once it has (SpeakAsync)
             if (_ended && !_streamedThisTurn && final.Length > 0)
