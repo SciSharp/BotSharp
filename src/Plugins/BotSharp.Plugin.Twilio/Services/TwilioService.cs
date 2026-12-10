@@ -339,7 +339,8 @@ public class TwilioService
         element.SetOption("ignoreBackchannel", relay.IgnoreBackchannel ? "true" : "false");
         // A line said again after a cut-in must not go out while the caller is still talking: the unfinalized transcripts
         // say they are (Deepgram Flux only sends them)
-        if (relay.ResumeAfterCutInSeconds > 0)
+        // Holding a reply while the caller talks reads them too (HoldReplyWhileCallerTalksSeconds)
+        if (relay.ResumeAfterCutInSeconds > 0 || relay.HoldReplyWhileCallerTalksSeconds > 0)
         {
             element.SetOption("partialPrompts", "true");
         }
@@ -347,8 +348,9 @@ public class TwilioService
         {
             element.SetOption("hints", relay.Hints);
         }
-        // Watching for a stuck playback reads when Twilio says the agent starts and stops speaking
-        if (relay.StuckPlaybackSeconds != 0)
+        // Watching for a stuck playback reads when Twilio says the agent starts and stops speaking; holding a reply while
+        // the caller talks, when it says the caller does
+        if (relay.StuckPlaybackSeconds != 0 || relay.HoldReplyWhileCallerTalksSeconds > 0)
         {
             element.SetOption("events", "speaker-events");
         }

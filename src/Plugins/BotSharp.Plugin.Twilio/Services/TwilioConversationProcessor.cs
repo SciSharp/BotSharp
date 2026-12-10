@@ -118,7 +118,8 @@ public static class TwilioConversationProcessor
                 {
                     try
                     {
-                        await MarkLastReplyCutOff(sp, message.ConversationId, callbacks.LastReplyLine, callbacks.LastReplyHeard);
+                        await MarkLastReplyCutOff(sp, message.ConversationId, callbacks.LastReplyLine, callbacks.LastReplyHeard,
+                            callbacks.LastReplyNeverSaid);
                     }
                     catch (Exception ex)
                     {
@@ -212,6 +213,13 @@ public static class TwilioConversationProcessor
     }
 
     /// <summary>
+    /// Marks the last reply in the history as never said: the caller hung up while it was held for them
+    /// (ConversationRelaySession, HoldReplyWhileCallerTalksSeconds), so no next turn is left to mark it
+    /// </summary>
+    public static Task MarkLastReplyNeverSaid(IServiceProvider sp, string conversationId, string line)
+        => MarkLastReplyCutOff(sp, conversationId, line, string.Empty, neverSaid: true);
+
+    /// <summary>
     /// Marks the last reply in the history with the part of it the caller missed by cutting in, as a reply cut off while
     /// it streamed is marked: the history took the line whole, as a line a tool gave is said only once its turn is over
     /// </summary>
@@ -220,13 +228,16 @@ public static class TwilioConversationProcessor
     /// best one to reach you?" when the caller had heard it only up to "ending in 7, 8, 2", and did not ask again "Is this
     /// one of those?", cut off after "You already have three open requests for your AC." (dev call recording).
     /// </remarks>
-    private static async Task MarkLastReplyCutOff(IServiceProvider sp, string conversationId, string line, string heard)
+    private static async Task MarkLastReplyCutOff(IServiceProvider sp, string conversationId, string line, string heard,
+        bool neverSaid)
     {
         var storage = sp.GetRequiredService<IConversationStorage>();
         var dialogs = await storage.GetDialogs(conversationId);
         var last = dialogs.LastOrDefault(d => d.Role == AgentRole.Assistant && !d.ExcludeFromContext
             && !string.IsNullOrWhiteSpace(d.Content));
-        var marked = last == null ? null : ConversationRelayCutIn.MarkStored(last.Content, line, heard);
+        var marked = last == null ? null
+            : neverSaid ? ConversationRelayCutIn.MarkStoredNeverSaid(last.Content, line)
+            : ConversationRelayCutIn.MarkStored(last.Content, line, heard);
         if (marked == null)
         {
             return;
