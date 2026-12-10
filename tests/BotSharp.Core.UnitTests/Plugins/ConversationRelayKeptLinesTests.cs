@@ -458,11 +458,18 @@ public class ConversationRelayKeptLinesTests
 
     private const string HeldQuestion = "Is the crack near the hinge side or the handle side?";
 
-    private static TwilioSetting HoldingSettings() => Settings(relay =>
+    // A hold long enough that a slow test machine can't pass for one: a reply that goes out at once does so well inside it
+    private static readonly TimeSpan Hold = TimeSpan.FromSeconds(3);
+
+    /// <param name="fillers">Keeps the watchdog's filler (0.2 s), so the turn says something before its reply</param>
+    private static TwilioSetting HoldingSettings(bool fillers = false) => Settings(relay =>
     {
-        relay.ResponseWatchdogIntervals = [];
+        if (!fillers)
+        {
+            relay.ResponseWatchdogIntervals = [];
+        }
         relay.StreamReplies = true;
-        relay.HoldReplyWhileCallerTalksSeconds = 1;
+        relay.HoldReplyWhileCallerTalksSeconds = Hold.TotalSeconds;
         relay.MaxReplyHoldSeconds = 8;
     });
 
@@ -512,8 +519,8 @@ public class ConversationRelayKeptLinesTests
         var waited = DateTime.UtcNow - replied;
         await call.HangUpAsync();
 
-        // Quiet for a second since the partial words, which came 0.2 s before the reply was ready
-        Assert.True(waited >= TimeSpan.FromSeconds(0.6), $"Went out {waited.TotalSeconds:0.00} s after the reply was ready.");
+        // Quiet for the hold since the partial words, which came 0.2 s before the reply was ready
+        Assert.True(waited >= Hold - TimeSpan.FromSeconds(1), $"Went out {waited.TotalSeconds:0.00} s after the reply was ready.");
     }
 
     [Fact]
@@ -530,7 +537,83 @@ public class ConversationRelayKeptLinesTests
         var waited = DateTime.UtcNow - replied;
         await call.HangUpAsync();
 
-        Assert.True(waited < TimeSpan.FromSeconds(0.5), $"Went out {waited.TotalSeconds:0.00} s after the reply was ready.");
+        Assert.True(waited < Hold / 2, $"Went out {waited.TotalSeconds:0.00} s after the reply was ready.");
+    }
+
+    // PR 1532 review: "Okay." said to a filler while a slow turn ran is answered after the reply, which is not dropped
+    [Fact]
+    public async Task Words_the_caller_finished_before_the_reply_was_ready_are_answered_after_it()
+    {
+        var turns = 0;
+        AgentTurnCallbacks? next = null;
+        var call = Call.Start(HoldingSettings(fillers: true), async (self, callbacks) =>
+        {
+            if (Interlocked.Increment(ref turns) > 1)
+            {
+                next = callbacks;
+                return null;
+            }
+            await WaitUntil(() => self.Socket.SentTexts().Contains(Filler));
+            self.Socket.Receive(new { type = "prompt", voicePrompt = "Okay", last = false });
+            self.Socket.Receive(new { type = "prompt", voicePrompt = "Okay.", last = true });
+            await Task.Delay(TimeSpan.FromMilliseconds(300));
+            return new AssistantMessage { Content = HeldQuestion };
+        });
+
+        await WaitUntil(() => next != null);
+        await call.HangUpAsync();
+
+        Assert.Contains(HeldQuestion, call.Socket.SentTexts());
+        Assert.False(next!.LastReplyNeverSaid);
+    }
+
+    // PR 1532 review: what a tool did can't be taken back, so its reply is said once the caller finishes, not dropped
+    [Fact]
+    public async Task A_held_reply_after_a_tool_call_goes_out_once_the_caller_finishes()
+    {
+        var turns = 0;
+        var call = Call.Start(HoldingSettings(), async (self, callbacks) =>
+        {
+            if (Interlocked.Increment(ref turns) > 1)
+            {
+                return null;
+            }
+            await callbacks.OnStreamEndedWithToolCall!();
+            self.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack", last = false });
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            return new AssistantMessage { Content = HeldQuestion };
+        });
+
+        await Task.Delay(TimeSpan.FromMilliseconds(600));
+        Assert.DoesNotContain(HeldQuestion, call.Socket.SentTexts());
+        var finished = DateTime.UtcNow;
+        call.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack down the front.", last = true });
+        await WaitUntil(() => call.Socket.SentTexts().Contains(HeldQuestion));
+        var waited = DateTime.UtcNow - finished;
+        await WaitUntil(() => Volatile.Read(ref turns) == 2);
+        await call.HangUpAsync();
+
+        Assert.True(waited < Hold / 2, $"Went out {waited.TotalSeconds:0.00} s after the caller finished.");
+    }
+
+    // PR 1532 review: Twilio's clientSpeaking is voice activity, which noise sets off too
+    [Fact]
+    public async Task Voice_activity_without_words_does_not_hold_a_reply()
+    {
+        var replied = DateTime.MaxValue;
+        var call = Call.Start(HoldingSettings(), async (self, callbacks) =>
+        {
+            self.Socket.Receive(new { type = "info", name = "clientSpeaking", value = "on" });
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            replied = DateTime.UtcNow;
+            return new AssistantMessage { Content = HeldQuestion };
+        });
+
+        await WaitUntil(() => call.Socket.SentTexts().Contains(HeldQuestion));
+        var waited = DateTime.UtcNow - replied;
+        await call.HangUpAsync();
+
+        Assert.True(waited < Hold / 2, $"Went out {waited.TotalSeconds:0.00} s after the reply was ready.");
     }
 
     [Fact]

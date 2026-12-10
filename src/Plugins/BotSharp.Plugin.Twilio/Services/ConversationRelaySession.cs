@@ -146,6 +146,12 @@ public class ConversationRelaySession
     // partial transcript with words): what a reply waits on (HoldReplyWhileCallerTalksSeconds)
     private bool _callerSpeaking;
     private DateTime _callerTalkedUtc = DateTime.MinValue;
+    // When a partial transcript last had words: only words start a hold. Twilio's clientSpeaking is voice activity, which
+    // a TV or a cough sets off too (PR 1532 review)
+    private DateTime _callerWordsUtc = DateTime.MinValue;
+    // A clientSpeaking "on" with no words or "off" for this long is taken as over: an "off" lost, or noise that goes on,
+    // must not hold every reply for MaxReplyHoldSeconds
+    private static readonly TimeSpan CallerSpeakingStale = TimeSpan.FromSeconds(5);
     // A reply dropped as the caller finished more words while it waited (HoldWhileCallerTalksAsync): the next turn marks
     // it as never said
     private string? _droppedReply;
@@ -384,6 +390,7 @@ public class ConversationRelaySession
                         {
                             _quietSinceUtc = DateTime.UtcNow;
                             _callerTalkedUtc = _quietSinceUtc;
+                            _callerWordsUtc = _quietSinceUtc;
                             _activity++;
                         }
                     }
@@ -908,9 +915,10 @@ public class ConversationRelaySession
     }
 
     /// <summary>
-    /// Holds a reply that is about to go out while the caller talks, when they started talking again after its turn
-    /// started (HoldReplyWhileCallerTalksSeconds). Whether it was dropped: the caller finished more words while it waited
-    /// (or had already), and those are answered next, with the reply marked as never said.
+    /// Holds a reply that is about to go out while the caller talks, when words of theirs (a partial transcript) came in
+    /// after its turn started and none they finished is waiting yet (HoldReplyWhileCallerTalksSeconds). Whether it was
+    /// dropped: the caller finished more words while it waited and the turn called no tool, so those are answered next,
+    /// with the reply marked as never said.
     /// </summary>
     /// <param name="line">The reply as the history keeps it, less what was streamed</param>
     /// <remarks>
@@ -927,40 +935,55 @@ public class ConversationRelaySession
             return false;
         }
 
+        bool toolCalled;
+        lock (_sync)
+        {
+            // Words the caller finished before the reply was ready wait their turn after it, as before: they were said
+            // while the agent worked (a "Okay." to a filler), not over the reply. Why: dropping the reply for them lost
+            // a tool's result the caller was waiting for (PR 1532 review).
+            if (_ended || _streamedThisTurn || _callerWordsUtc < _turnStartedUtc || _pendingInputs.Count > 0)
+            {
+                return false;
+            }
+            toolCalled = _toolCalledThisTurn;
+        }
+
         var quiet = TimeSpan.FromSeconds(_relay.HoldReplyWhileCallerTalksSeconds);
         var giveUpUtc = DateTime.UtcNow + TimeSpan.FromSeconds(Math.Max(0, _relay.MaxReplyHoldSeconds));
-        var held = false;
+        _logger.LogInformation($"Caller is talking again in conversation {_conversationId}; holding the reply until they are quiet.");
         while (true)
         {
+            await Task.Delay(WatchdogPollInterval);
             lock (_sync)
             {
-                if (_ended || _streamedThisTurn || _callerTalkedUtc < _turnStartedUtc)
+                if (_ended)
                 {
                     return false;
                 }
+                // Words they finished while the reply waited: a reply after a tool goes out now that they are done, as
+                // what the tool did can't be taken back (CanSupersede refuses the same); any other is dropped, and the
+                // next turn answers all of it
                 if (_pendingInputs.Count > 0)
                 {
+                    if (toolCalled)
+                    {
+                        _logger.LogInformation($"Caller finished talking in conversation {_conversationId}; saying the " +
+                            "reply held for them, as its turn called a tool.");
+                        return false;
+                    }
                     _droppedReply = line.Trim();
                     break;
                 }
                 var now = DateTime.UtcNow;
-                if (!_callerSpeaking && now - _callerTalkedUtc >= quiet || now >= giveUpUtc)
+                var speaking = _callerSpeaking && now - _callerTalkedUtc < CallerSpeakingStale;
+                if (!speaking && now - _callerTalkedUtc >= quiet || now >= giveUpUtc)
                 {
-                    if (held)
-                    {
-                        _logger.LogInformation($"Caller went quiet in conversation {_conversationId}" +
-                            (now >= giveUpUtc ? $" or the reply waited {_relay.MaxReplyHoldSeconds} s" : string.Empty) +
-                            "; saying the reply held for them.");
-                    }
+                    _logger.LogInformation($"Caller went quiet in conversation {_conversationId}" +
+                        (now >= giveUpUtc ? $" or the reply waited {_relay.MaxReplyHoldSeconds} s" : string.Empty) +
+                        "; saying the reply held for them.");
                     return false;
                 }
             }
-            if (!held)
-            {
-                held = true;
-                _logger.LogInformation($"Caller is talking again in conversation {_conversationId}; holding the reply until they are quiet.");
-            }
-            await Task.Delay(WatchdogPollInterval);
         }
 
         _logger.LogInformation($"Caller went on talking before the agent's reply went out in conversation {_conversationId}; " +

@@ -160,10 +160,11 @@ public class ConversationRelaySetting
     public double StuckPlaybackSeconds { get; set; }
 
     /// <summary>
-    /// Seconds the caller must be quiet before a reply goes out, when they started talking again while its turn ran.
-    /// Words they finish meanwhile drop the reply, which the history then marks as never said, and the next turn
-    /// answers them. 0 turns it off. Asks Twilio for partialPrompts and its speaker events, which tell that the caller
-    /// is talking before their words are final.
+    /// Seconds the caller must be quiet before a reply goes out, when they started talking again (words in a partial
+    /// transcript) while its turn ran. Words they finish while it waits drop the reply, which the history then marks as
+    /// never said, and the next turn answers them; after a tool call the reply goes out once they finish instead. Words
+    /// they finished before the reply was ready are answered after it, as without this. 0 turns it off. Asks Twilio for
+    /// partialPrompts, and for its speaker events, which keep a hold going while the caller still speaks.
     /// </summary>
     /// <remarks>
     /// Why: Twilio took a breath mid-sentence for the end of the caller's turn. The reply went out while they went on
