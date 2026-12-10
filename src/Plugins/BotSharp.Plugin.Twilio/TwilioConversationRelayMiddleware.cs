@@ -53,7 +53,8 @@ public class TwilioConversationRelayMiddleware
             _logger,
             (line, label, saidUtc) => KeepSaidLineAsync(scopeFactory, agentId, conversationId, line, label, saidUtc),
             resume => resumes.KeepAsync(conversationId, resume),
-            services.GetRequiredService<TwilioService>().GetSpeechFormatter(agentId));
+            services.GetRequiredService<TwilioService>().GetSpeechFormatter(agentId),
+            line => MarkLastReplyNeverSaidAsync(scopeFactory, conversationId, line));
         await services.GetRequiredService<ConversationRelaySessions>()
             .RunAsync(conversationId, () => session.RunAsync(httpContext.RequestAborted));
     }
@@ -74,6 +75,15 @@ public class TwilioConversationRelayMiddleware
         using var scope = scopeFactory.CreateScope();
         await TwilioConversationProcessor.KeepSaidLines(scope.ServiceProvider, agentId, conversationId, messageId: null,
             label, [(line, saidUtc)]);
+    }
+
+    /// <summary>
+    /// Marks the last reply in the history as never said, in a scope of its own: the call ended before it went out
+    /// </summary>
+    private static async Task MarkLastReplyNeverSaidAsync(IServiceScopeFactory scopeFactory, string conversationId, string line)
+    {
+        using var scope = scopeFactory.CreateScope();
+        await TwilioConversationProcessor.MarkLastReplyNeverSaid(scope.ServiceProvider, conversationId, line);
     }
 
     /// <summary>

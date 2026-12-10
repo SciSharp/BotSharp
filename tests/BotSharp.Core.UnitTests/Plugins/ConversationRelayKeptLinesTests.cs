@@ -644,6 +644,83 @@ public class ConversationRelayKeptLinesTests
         Assert.True(next.LastReplyNeverSaid);
     }
 
+    // PR 1532 review: a stale clientSpeaking "on" (its "off" lost) is no sign the caller talked over the line
+    [Fact]
+    public async Task A_line_stopped_before_it_played_long_after_the_caller_last_talked_is_cut_into_not_never_said()
+    {
+        var turns = 0;
+        AgentTurnCallbacks? next = null;
+        var call = Call.Start(HoldingSettings(), async (self, callbacks) =>
+        {
+            if (Interlocked.Increment(ref turns) > 1)
+            {
+                next = callbacks;
+                return null;
+            }
+            self.Socket.Receive(new { type = "info", name = "clientSpeaking", value = "on" });
+            // The "on" comes more than the hold (3 s) before the line goes out: no talk over the line
+            await Task.Delay(Hold + TimeSpan.FromSeconds(0.5));
+            return new AssistantMessage { Content = HeldQuestion };
+        });
+
+        await WaitUntil(() => call.Socket.SentTexts().Contains(HeldQuestion));
+        // Past CallerSpeakingStale (5 s) since the "on", which no "off" followed
+        await Task.Delay(TimeSpan.FromSeconds(2));
+        call.Socket.Receive(new { type = "interrupt", utteranceUntilInterrupt = "", durationUntilInterruptMs = "0" });
+        call.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack down the front.", last = true });
+        await WaitUntil(() => next != null);
+        await call.HangUpAsync();
+
+        Assert.True(next!.LastReplyCutOff);
+        Assert.Equal(HeldQuestion, next.LastReplyLine);
+        Assert.False(next.LastReplyNeverSaid);
+    }
+
+    // PR 1532 review: no next turn is left to mark a reply the caller hung up on while it was held
+    [Fact]
+    public async Task A_reply_held_when_the_caller_hangs_up_is_not_said_and_marked_never_said()
+    {
+        var call = Call.Start(HoldingSettings(), async (self, callbacks) =>
+        {
+            self.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack", last = false });
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            return new AssistantMessage { Content = HeldQuestion };
+        });
+
+        await Task.Delay(TimeSpan.FromMilliseconds(600));
+        await call.HangUpAsync();
+
+        Assert.DoesNotContain(HeldQuestion, call.Socket.SentTexts());
+        Assert.Equal([HeldQuestion], call.NeverSaid);
+    }
+
+    // PR 1532 review: the caller finishes their words and hangs up at once; the dropped reply is marked never said
+    // whether the next turn got to start or not
+    [Fact]
+    public async Task A_reply_dropped_as_the_caller_hangs_up_is_marked_never_said()
+    {
+        var turns = 0;
+        AgentTurnCallbacks? next = null;
+        var call = Call.Start(HoldingSettings(), async (self, callbacks) =>
+        {
+            if (Interlocked.Increment(ref turns) > 1)
+            {
+                next = callbacks;
+                return null;
+            }
+            self.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack", last = false });
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            return new AssistantMessage { Content = HeldQuestion };
+        });
+
+        await Task.Delay(TimeSpan.FromMilliseconds(600));
+        call.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack down the front.", last = true });
+        await call.HangUpAsync();
+
+        Assert.DoesNotContain(HeldQuestion, call.Socket.SentTexts());
+        Assert.True(call.NeverSaid.Contains(HeldQuestion) || next?.LastReplyNeverSaid == true);
+    }
+
     [Fact]
     public void A_stored_reply_is_marked_never_said_once()
     {
@@ -752,6 +829,8 @@ public class ConversationRelayKeptLinesTests
     {
         public FakeWebSocket Socket { get; } = new();
         public ConcurrentQueue<(string Text, string Label, DateTime SaidUtc)> Kept { get; } = new();
+        // The replies the session marked as never said once the call ended
+        public ConcurrentQueue<string> NeverSaid { get; } = new();
         public Task Run { get; private set; } = Task.CompletedTask;
 
         /// <param name="prompt">What the caller says first; null says nothing</param>
@@ -767,7 +846,12 @@ public class ConversationRelayKeptLinesTests
                     call.Kept.Enqueue((text, label, saidUtc));
                     return Task.CompletedTask;
                 }),
-                formatSpeech: formatSpeech);
+                formatSpeech: formatSpeech,
+                markNeverSaid: line =>
+                {
+                    call.NeverSaid.Enqueue(line);
+                    return Task.CompletedTask;
+                });
             call.Run = session.RunAsync(CancellationToken.None);
             call.Socket.Receive(new { type = "setup", callSid = "CA1", from = "+15550100", to = "+15550199", direction = "inbound" });
             if (prompt != null)

@@ -213,6 +213,13 @@ public static class TwilioConversationProcessor
     }
 
     /// <summary>
+    /// Marks the last reply in the history as never said: the caller hung up while it was held for them
+    /// (ConversationRelaySession, HoldReplyWhileCallerTalksSeconds), so no next turn is left to mark it
+    /// </summary>
+    public static Task MarkLastReplyNeverSaid(IServiceProvider sp, string conversationId, string line)
+        => MarkLastReplyCutOff(sp, conversationId, line, string.Empty, neverSaid: true);
+
+    /// <summary>
     /// Marks the last reply in the history with the part of it the caller missed by cutting in, as a reply cut off while
     /// it streamed is marked: the history took the line whole, as a line a tool gave is said only once its turn is over
     /// </summary>

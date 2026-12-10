@@ -199,6 +199,10 @@ public class ConversationRelaySession
     /// Keeps what the session taking this one's place starts with (a <see cref="ConversationRelayResume"/> as JSON) when the
     /// playback is stuck, for Twilio's callback to hand on (<see cref="ConversationRelayResumes"/>)
     /// </param>
+    /// <param name="markNeverSaid">
+    /// Marks the last reply in the history as never said: a reply held while the caller talked (HoldReplyWhileCallerTalksSeconds)
+    /// that the call ended before it went out, where no next turn is left to mark it
+    /// </param>
     public ConversationRelaySession(
         WebSocket socket,
         string agentId,
@@ -208,7 +212,8 @@ public class ConversationRelaySession
         ILogger logger,
         Func<string, string, DateTime, Task>? keepSaidLine = null,
         Func<string, Task>? keepResume = null,
-        Func<string, string>? formatSpeech = null)
+        Func<string, string>? formatSpeech = null,
+        Func<string, Task>? markNeverSaid = null)
     {
         _socket = socket;
         _agentId = agentId;
@@ -220,7 +225,10 @@ public class ConversationRelaySession
         _keepSaidLine = keepSaidLine;
         _keepResume = keepResume;
         _formatSpeech = formatSpeech;
+        _markNeverSaid = markNeverSaid;
     }
+
+    private readonly Func<string, Task>? _markNeverSaid;
 
     private readonly Func<string, Task>? _keepResume;
     // Rewrites the agent's reply into how the voice should say it as it goes out; null: said as the model wrote it
@@ -264,6 +272,33 @@ public class ConversationRelaySession
         // Let a turn already running finish so the conversation is saved, as well as one that ran past the timeout
         await SwallowAsync(_processing);
         await SwallowAsync(_timedOutTurn);
+        await MarkDroppedReplyNeverSaidAsync();
+    }
+
+    /// <summary>
+    /// Marks a reply dropped or held when the call ended as never said: no next turn is left to do it (PR 1532 review)
+    /// </summary>
+    private async Task MarkDroppedReplyNeverSaidAsync()
+    {
+        string? dropped;
+        lock (_sync)
+        {
+            dropped = _droppedReply;
+            _droppedReply = null;
+        }
+        if (dropped == null || _markNeverSaid == null)
+        {
+            return;
+        }
+
+        try
+        {
+            await _markNeverSaid(dropped);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, $"Could not mark the reply held when conversation {_conversationId} ended as never said.");
+        }
     }
 
     private async Task ReceiveLoopAsync(CancellationToken cancellationToken)
@@ -460,7 +495,7 @@ public class ConversationRelaySession
                         _afterTurnLineNeverPlayed = _relay.HoldReplyWhileCallerTalksSeconds > 0
                             && _heardOfAfterTurnLine == string.Empty
                             && GetString(root, "durationUntilInterruptMs") is "0" or null
-                            && (_callerSpeaking || _callerTalkedUtc >= _afterTurnLineSentUtc - TimeSpan.FromSeconds(_relay.HoldReplyWhileCallerTalksSeconds));
+                            && (CallerSpeaking(DateTime.UtcNow) || _callerTalkedUtc >= _afterTurnLineSentUtc - TimeSpan.FromSeconds(_relay.HoldReplyWhileCallerTalksSeconds));
                     }
 
                     // A few words of the line heard and what the caller says next answers it, however soon it comes.
@@ -941,9 +976,15 @@ public class ConversationRelaySession
             // Words the caller finished before the reply was ready wait their turn after it, as before: they were said
             // while the agent worked (a "Okay." to a filler), not over the reply. Why: dropping the reply for them lost
             // a tool's result the caller was waiting for (PR 1532 review).
-            if (_ended || _streamedThisTurn || _callerWordsUtc < _turnStartedUtc || _pendingInputs.Count > 0)
+            if (_streamedThisTurn || _callerWordsUtc < _turnStartedUtc || _pendingInputs.Count > 0)
             {
                 return false;
+            }
+            // The call ended while the turn ran: the reply can't go out, and RunAsync marks it never said
+            if (_ended)
+            {
+                _droppedReply = line.Trim();
+                return true;
             }
             toolCalled = _toolCalledThisTurn;
         }
@@ -956,9 +997,11 @@ public class ConversationRelaySession
             await Task.Delay(WatchdogPollInterval);
             lock (_sync)
             {
+                // The caller hung up while the reply waited: it never went out, which RunAsync marks once no turn is left
                 if (_ended)
                 {
-                    return false;
+                    _droppedReply = line.Trim();
+                    return true;
                 }
                 // Words they finished while the reply waited: a reply after a tool goes out now that they are done, as
                 // what the tool did can't be taken back (CanSupersede refuses the same); any other is dropped, and the
@@ -975,8 +1018,7 @@ public class ConversationRelaySession
                     break;
                 }
                 var now = DateTime.UtcNow;
-                var speaking = _callerSpeaking && now - _callerTalkedUtc < CallerSpeakingStale;
-                if (!speaking && now - _callerTalkedUtc >= quiet || now >= giveUpUtc)
+                if (!CallerSpeaking(now) && now - _callerTalkedUtc >= quiet || now >= giveUpUtc)
                 {
                     _logger.LogInformation($"Caller went quiet in conversation {_conversationId}" +
                         (now >= giveUpUtc ? $" or the reply waited {_relay.MaxReplyHoldSeconds} s" : string.Empty) +
@@ -990,6 +1032,12 @@ public class ConversationRelaySession
             "dropping that reply and answering what they said.");
         return true;
     }
+
+    /// <summary>
+    /// Whether Twilio last said the caller is speaking, not long enough ago to be stale (CallerSpeakingStale). Call under
+    /// <see cref="_sync"/>.
+    /// </summary>
+    private bool CallerSpeaking(DateTime now) => _callerSpeaking && now - _callerTalkedUtc < CallerSpeakingStale;
 
     /// <summary>
     /// Notes the agent's line that just went out (<see cref="_lastLine"/>). Call under <see cref="_sync"/>.
