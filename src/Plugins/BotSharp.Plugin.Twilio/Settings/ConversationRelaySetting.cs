@@ -172,6 +172,12 @@ public class ConversationRelaySetting
     /// had it as a line the caller cut into. 13 of 14 such "cut-ins" on stage call c0268b1f were silent in the recording.
     /// A reply waits at most <see cref="MaxReplyHoldSeconds"/>. With it on, a line Twilio drops before any of it played
     /// is marked as never said rather than cut into.
+    /// <para>
+    /// Scope: only a reply the turn hands back whole is held, such as one a hook sets and stops the completion for (the
+    /// agent of call c0268b1f). A reply the model streams (<see cref="StreamReplies"/>) goes out as it streams and is not
+    /// held. Twilio sends partial transcripts only with Deepgram Flux speech recognition, so with any other provider no
+    /// hold ever starts (PR 1532 review).
+    /// </para>
     /// </remarks>
     public double HoldReplyWhileCallerTalksSeconds { get; set; }
 

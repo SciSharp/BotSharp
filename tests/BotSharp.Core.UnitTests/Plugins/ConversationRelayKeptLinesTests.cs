@@ -596,6 +596,26 @@ public class ConversationRelayKeptLinesTests
         Assert.True(waited < Hold / 2, $"Went out {waited.TotalSeconds:0.00} s after the caller finished.");
     }
 
+    // PR 1532 review: the hold covers replies handed back whole; a streamed reply goes out as it streams
+    [Fact]
+    public async Task A_streamed_reply_is_not_held()
+    {
+        var call = Call.Start(HoldingSettings(), async (self, callbacks) =>
+        {
+            self.Socket.Receive(new { type = "prompt", voicePrompt = "There's a crack", last = false });
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            await callbacks.OnStreamText!(HeldQuestion);
+            return new AssistantMessage { Content = HeldQuestion };
+        });
+
+        var started = DateTime.UtcNow;
+        await WaitUntil(() => call.Socket.SentTexts().Contains(HeldQuestion));
+        var waited = DateTime.UtcNow - started;
+        await call.HangUpAsync();
+
+        Assert.True(waited < Hold, $"Went out {waited.TotalSeconds:0.00} s after the turn started.");
+    }
+
     // PR 1532 review: Twilio's clientSpeaking is voice activity, which noise sets off too
     [Fact]
     public async Task Voice_activity_without_words_does_not_hold_a_reply()
