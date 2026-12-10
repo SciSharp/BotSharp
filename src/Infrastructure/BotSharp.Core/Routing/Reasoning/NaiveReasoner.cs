@@ -31,6 +31,11 @@ public class NaiveReasoner : IRoutingReasoner
 
     public string Name => "Naive Reasoner";
 
+    /// <summary>
+    /// Calls to the router per instruction when its reply cannot be read as JSON.
+    /// </summary>
+    public const int MaxInstructionAttempts = 2;
+
     public NaiveReasoner(IServiceProvider services, ILogger<NaiveReasoner> logger)
     {
         _services = services;
@@ -54,9 +59,28 @@ public class NaiveReasoner : IRoutingReasoner
                 MessageId = messageId
             }
         };
-        var response = await completion.GetChatCompletions(router, dialogs);
-
-        var inst = (response.FunctionArgs ?? response.Content).JsonContent<FunctionCallFromLlm>();
+        FunctionCallFromLlm inst;
+        for (var attempt = 1; ; attempt++)
+        {
+            var response = await completion.GetChatCompletions(router, dialogs);
+            var reply = response.FunctionArgs ?? response.Content;
+            try
+            {
+                inst = reply.JsonContent<FunctionCallFromLlm>();
+                break;
+            }
+            catch (JsonException ex)
+            {
+                // An unreadable instruction used to fail the whole turn. The reply differs from one call to the next,
+                // so ask again once; the reply is logged so the shape that could not be read can be looked at.
+                _logger.LogWarning(ex, "Router {Router} returned an instruction that is not readable JSON (attempt {Attempt} of {MaxAttempts}). Function: {Function}, reply: {Reply}",
+                    router?.Name, attempt, MaxInstructionAttempts, response.FunctionName, reply?.SubstringMax(2000));
+                if (attempt >= MaxInstructionAttempts)
+                {
+                    throw;
+                }
+            }
+        }
 
         // Fix LLM malformed response
         await ReasonerHelper.FixMalformedResponse(_services, inst);

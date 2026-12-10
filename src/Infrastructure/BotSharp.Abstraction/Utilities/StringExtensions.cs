@@ -120,8 +120,29 @@ public static partial class StringExtensions
 
     public static string JsonContent(this string text)
     {
+        // Text that is a JSON object as a whole (a tool call's arguments always are) is taken as it is. The brace
+        // matching below does not know about strings, so a "{" or "}" inside a value would cut the object short.
+        var trimmed = text?.Trim();
+        if (trimmed != null && trimmed.StartsWith('{') && trimmed.EndsWith('}') && IsJsonObject(trimmed))
+        {
+            return trimmed;
+        }
+
         var m = Regex.Match(text, @"\{(?:[^{}]|(?<open>\{)|(?<-open>\}))+(?(open)(?!))\}");
         return m.Success ? m.Value : "{}";
+    }
+
+    private static bool IsJsonObject(string text)
+    {
+        try
+        {
+            using var doc = JsonDocument.Parse(text, new JsonDocumentOptions { AllowTrailingCommas = true });
+            return doc.RootElement.ValueKind == JsonValueKind.Object;
+        }
+        catch (JsonException)
+        {
+            return false;
+        }
     }
 
     public static T? JsonContent<T>(this string text)
