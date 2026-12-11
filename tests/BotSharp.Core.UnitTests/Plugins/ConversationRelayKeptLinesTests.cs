@@ -260,63 +260,6 @@ public class ConversationRelayKeptLinesTests
         Assert.Equal(new bool?[] { null, null }, call.Socket.SentInterruptible());
     }
 
-    // A tool's indication (OnToolIndication) is kept with its turn; a line a flow says through the hub (OnIndication) is
-    // the flow's to keep
-
-    [Theory]
-    [InlineData("Reading work order", "Reading work order")]
-    // A prompt's configured text is what was said
-    [InlineData("#hold-on-1", Filler)]
-    public async Task A_tool_s_indication_is_kept_as_said_when_the_turn_keeps_no_reply(string indication, string said)
-    {
-        var call = Call.Start(Settings(relay => relay.ResponseWatchdogIntervals = []), async (_, callbacks) =>
-        {
-            await callbacks.OnToolIndication!(indication);
-            await callbacks.OnIndication!("Let me check on that.");
-            return null;
-        });
-
-        await WaitUntil(() => call.Kept.Count == 1);
-        await call.HangUpAsync();
-
-        Assert.Equal(new[] { said, "Let me check on that." }, call.Socket.SentTexts());
-        Assert.Equal(new[] { (said, ConversationRelayLabels.Indication) }, call.Kept.Select(kept => (kept.Text, kept.Label)));
-    }
-
-    [Fact]
-    public async Task A_tool_s_indication_the_turn_kept_with_its_reply_is_not_kept_again()
-    {
-        const string reply = "It is booked for Monday.";
-        List<(string Text, DateTime SaidUtc, string Label)>? taken = null;
-        var call = Call.Start(Settings(relay => relay.ResponseWatchdogIntervals = []), async (_, callbacks) =>
-        {
-            await callbacks.OnToolIndication!("Reading work order");
-            // Where TwilioConversationProcessor takes them, as it stores the reply
-            taken = callbacks.TakeSaidLines();
-            return new AssistantMessage { Content = reply };
-        });
-
-        await WaitUntil(() => call.Socket.SentTexts().Contains(reply));
-        await call.HangUpAsync();
-
-        Assert.Equal(new[] { ("Reading work order", ConversationRelayLabels.Indication) },
-            taken!.Select(line => (line.Text, line.Label)));
-        Assert.Empty(call.Kept);
-    }
-
-    [Fact]
-    public void Taking_the_fillers_leaves_the_indications()
-    {
-        var callbacks = new AgentTurnCallbacks();
-        callbacks.NoteFillerSaid(Filler);
-        callbacks.NoteIndicationSaid("Reading work order");
-
-        Assert.Equal(new[] { Filler }, callbacks.TakeFillers().Select(line => line.Text));
-        Assert.Equal(new[] { ("Reading work order", ConversationRelayLabels.Indication) },
-            callbacks.TakeSaidLines().Select(line => (line.Text, line.Label)));
-        Assert.Empty(callbacks.TakeSaidLines());
-    }
-
     // A hang-up or transfer the session carries out (AgentTurnCallbacks.CarriesOutHandoffs): its line is the reply, said
     // whole in the call's voice, and the call ends once it has played
 
@@ -344,7 +287,7 @@ public class ConversationRelayKeptLinesTests
         string? stored = null;
         var call = Call.Start(Settings(relay => relay.ResponseWatchdogIntervals = []), (_, callbacks) =>
         {
-            callbacks.EndsCall = true;
+            callbacks.HandoffPending = () => true;
             stored = callbacks.RewriteReply!(goodbye);
             return Task.FromResult<AssistantMessage?>(new AssistantMessage
             {
@@ -399,10 +342,10 @@ public class ConversationRelayKeptLinesTests
             async (self, callbacks) =>
             {
                 self.Socket.Receive(new { type = "prompt", voicePrompt = "Oh and one more thing", last = true });
-                // The prompt is read on the socket's loop: this turn's reply is dropped, unless it ends the call
+                // The prompt is read on the socket's loop: this turn's reply is dropped, unless a handoff is under way
                 await WaitUntil(() => callbacks.RewriteReply!(goodbye) != goodbye);
                 marked = callbacks.RewriteReply!(goodbye);
-                callbacks.EndsCall = true;
+                callbacks.HandoffPending = () => true;
                 stored = callbacks.RewriteReply!(goodbye);
                 return new AssistantMessage { Content = goodbye, ConversationEnd = true, KeepUninterrupted = true };
             });
@@ -413,6 +356,35 @@ public class ConversationRelayKeptLinesTests
         Assert.StartsWith("[the caller went on talking", marked);
         Assert.Equal(goodbye, stored);
         Assert.Equal(new[] { goodbye }, call.Socket.SentTexts());
+    }
+
+    [Fact]
+    public async Task Once_a_handoff_is_under_way_the_line_streams_on_though_the_caller_talks()
+    {
+        const string goodbye = "Thanks for calling. Goodbye!";
+        var call = Call.Start(Settings(relay =>
+            {
+                relay.ResponseWatchdogIntervals = [];
+                relay.StreamReplies = true;
+            }),
+            async (self, callbacks) =>
+            {
+                // As TwilioConversationProcessor does once the hang-up tool has run: the model's next reply is the line
+                callbacks.HandoffPending = () => true;
+                callbacks.KeepUninterrupted = () => true;
+                await callbacks.OnStreamText!("Thanks for calling. ");
+                self.Socket.Receive(new { type = "prompt", voicePrompt = "Wait, one more thing", last = true });
+                await Task.Delay(TimeSpan.FromMilliseconds(200));
+                await callbacks.OnStreamText!("Goodbye!");
+                return new AssistantMessage { Content = goodbye, ConversationEnd = true, KeepUninterrupted = true };
+            });
+
+        await WaitUntil(() => call.Socket.SentEnd);
+        await call.HangUpAsync();
+
+        // Not superseded, not dropped, not said twice
+        Assert.Equal(new[] { "Thanks for calling. ", "Goodbye!" }, call.Socket.SentTexts().Where(text => text.Length > 0));
+        Assert.All(call.Socket.SentInterruptible(), interruptible => Assert.False(interruptible));
     }
 
     [Fact]
@@ -431,7 +403,7 @@ public class ConversationRelayKeptLinesTests
                 // What the model wrote before it called the tool went out
                 await callbacks.OnStreamText!("Okay. ");
                 await hungUp.Task;
-                callbacks.EndsCall = true;
+                callbacks.HandoffPending = () => true;
                 stored = callbacks.RewriteReply!(goodbye);
                 return new AssistantMessage { Content = goodbye, ConversationEnd = true };
             });

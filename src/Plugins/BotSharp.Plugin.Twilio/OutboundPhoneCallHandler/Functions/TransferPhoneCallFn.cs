@@ -71,15 +71,21 @@ public class TransferPhoneCallFn : IFunctionCallback
             return true;
         }
 
-        // On a ConversationRelay call the session says the line in the call's voice, keeps it as the reply, and puts the call
-        // through once it has played, whether the model or a flow's code asked. The turn ends here: the model's reply after
-        // the transfer would be said to no one.
+        // On a ConversationRelay call, as on a realtime one, the model says the line as its reply, and the session puts the
+        // call through once it has played. The call is not redirected and no audio file is made. Asked from a flow's own
+        // code (InvokeSource.Routing), no completion follows: the flow puts the line in its own reply.
         if (twilio.RelayCarriesOutHandoffs)
         {
-            var line = args.TransitionMessage ?? string.Empty;
-            twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.Transfer, line, args.PhoneNumber);
-            message.Content = line;
-            message.StopCompletion = true;
+            twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.Transfer, args.PhoneNumber);
+            if (string.IsNullOrEmpty(args.TransitionMessage))
+            {
+                // No line: the session puts the call through at once, saying nothing
+                message.Content = string.Empty;
+                message.StopCompletion = true;
+                return true;
+            }
+            // Told plainly to say it now, as on a realtime call. No StopCompletion: the model's next reply is the line.
+            message.Content = $"Say this to the caller now: \"{args.TransitionMessage}\"";
             return true;
         }
 

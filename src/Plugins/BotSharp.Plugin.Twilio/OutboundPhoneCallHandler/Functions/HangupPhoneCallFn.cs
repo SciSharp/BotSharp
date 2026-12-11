@@ -51,14 +51,21 @@ public class HangupPhoneCallFn : IFunctionCallback
             return true;
         }
 
-        // On a ConversationRelay call the session says the line in the call's voice, keeps it as the reply, and hangs up once
-        // it has played, whether the model or a flow's code asked. The call is not redirected: no audio file is made, and the
-        // reason stays the tool's result, a record only. Without a line the session just hangs up.
+        // On a ConversationRelay call, as on a realtime one, the model says the line as its reply, and the session hangs up
+        // once it has played. The call is not redirected and no audio file is made. Asked from a flow's own code
+        // (InvokeSource.Routing), no completion follows: the flow puts the line in its own reply.
         if (twilio.RelayCarriesOutHandoffs)
         {
-            twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.HangUp, args.ResponseContent ?? string.Empty);
-            message.Content = args.Reason;
-            message.StopCompletion = true;
+            twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.HangUp);
+            if (string.IsNullOrEmpty(args.ResponseContent))
+            {
+                // No line: the session hangs up at once, saying nothing
+                message.Content = string.Empty;
+                message.StopCompletion = true;
+                return true;
+            }
+            // Told plainly to say it now, as on a realtime call. No StopCompletion: the model's next reply is the line.
+            message.Content = $"Say this to the caller now: \"{args.ResponseContent}\"";
             return true;
         }
 

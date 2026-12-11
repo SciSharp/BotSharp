@@ -43,7 +43,7 @@ public class TwilioService
 
     /// <summary>
     /// The hang-up or transfer of this turn, left to its ConversationRelay session (<see cref="RelayCarriesOutHandoffs"/>):
-    /// TwilioConversationProcessor makes its line the reply, and the session says it and then ends
+    /// the turn's reply is its line, and once the session has said it, it ends with this handoff
     /// </summary>
     public RelayHandoff? PendingRelayHandoff;
 

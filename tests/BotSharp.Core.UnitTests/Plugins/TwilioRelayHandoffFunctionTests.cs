@@ -18,71 +18,62 @@ using Xunit;
 namespace BotSharp.Core.UnitTests.Plugins;
 
 /// <summary>
-/// On a ConversationRelay call the hang-up and transfer tools leave the call to the session, whoever asked for them (the
-/// model, or a flow's code as RSP's): they note the line for it to say, end the turn, and redirect nothing. The line is
-/// then the reply, so the history shows what the caller heard.
+/// On a ConversationRelay call the hang-up and transfer tools leave the call to the session, as on a realtime call: they
+/// note the handoff and tell the model to say the line, whose next reply is the line. Nothing is redirected. A flow's own
+/// code (RSP's) asks the same way, and puts the line in its own reply.
 /// </summary>
 public class TwilioRelayHandoffFunctionTests
 {
-    [Theory]
-    // The model's call carries its tool call id; a flow's own code (RSP's hang-up) has none, and is treated the same
-    [InlineData("call_1")]
-    [InlineData(null)]
-    public async Task A_hang_up_leaves_its_line_to_the_session_and_keeps_the_reason_as_the_tool_s_result(string? toolCallId)
+    [Fact]
+    public async Task A_hang_up_notes_the_handoff_and_has_the_model_say_its_line()
     {
         var (services, twilio) = Services(relayTurn: true);
-        var hangUp = new HangupPhoneCallFn(services, NullLogger<HangupPhoneCallFn>.Instance,
-            services.GetRequiredService<TwilioSetting>());
         var message = Call(new { reason = "The caller has no more questions.", response_content = "Thanks, goodbye!" });
-        message.ToolCallId = toolCallId;
 
-        Assert.True(await hangUp.Execute(message));
+        Assert.True(await HangUp(services).Execute(message));
 
-        Assert.Equal(new RelayHandoff(ConversationRelayHandoff.HangUp, "Thanks, goodbye!"), twilio.PendingRelayHandoff);
+        Assert.Equal(new RelayHandoff(ConversationRelayHandoff.HangUp), twilio.PendingRelayHandoff);
         Assert.Null(twilio.PendingRedirect);
-        Assert.Equal("The caller has no more questions.", message.Content);
+        Assert.Equal("Say this to the caller now: \"Thanks, goodbye!\"", message.Content);
+        Assert.False(message.StopCompletion);
+    }
+
+    [Fact]
+    public async Task A_hang_up_without_a_line_ends_the_turn_saying_nothing()
+    {
+        var (services, twilio) = Services(relayTurn: true);
+        var message = Call(new { reason = "Silence." });
+
+        Assert.True(await HangUp(services).Execute(message));
+
+        Assert.Equal(new RelayHandoff(ConversationRelayHandoff.HangUp), twilio.PendingRelayHandoff);
+        Assert.Null(twilio.PendingRedirect);
+        Assert.Equal(string.Empty, message.Content);
         Assert.True(message.StopCompletion);
     }
 
     [Fact]
-    public async Task A_hang_up_without_a_line_is_still_left_to_the_session()
+    public async Task A_transfer_notes_its_number_and_has_the_model_say_its_line()
     {
         var (services, twilio) = Services(relayTurn: true);
-        var hangUp = new HangupPhoneCallFn(services, NullLogger<HangupPhoneCallFn>.Instance,
-            services.GetRequiredService<TwilioSetting>());
-
-        Assert.True(await hangUp.Execute(Call(new { reason = "Silence." })));
-
-        Assert.Equal(new RelayHandoff(ConversationRelayHandoff.HangUp, string.Empty), twilio.PendingRelayHandoff);
-        Assert.Null(twilio.PendingRedirect);
-    }
-
-    [Fact]
-    public async Task A_transfer_leaves_its_line_and_number_to_the_session()
-    {
-        var (services, twilio) = Services(relayTurn: true);
-        var transfer = Transfer(services);
         var message = Call(new { phone_number = "+15550142", transition_message = "Let me connect you with our office." });
 
-        Assert.True(await transfer.Execute(message));
+        Assert.True(await Transfer(services).Execute(message));
 
-        Assert.Equal(new RelayHandoff(ConversationRelayHandoff.Transfer, "Let me connect you with our office.", "+15550142"),
-            twilio.PendingRelayHandoff);
+        Assert.Equal(new RelayHandoff(ConversationRelayHandoff.Transfer, "+15550142"), twilio.PendingRelayHandoff);
         Assert.Null(twilio.PendingRedirect);
-        Assert.Equal("Let me connect you with our office.", message.Content);
-        Assert.True(message.StopCompletion);
+        Assert.Equal("Say this to the caller now: \"Let me connect you with our office.\"", message.Content);
+        Assert.False(message.StopCompletion);
     }
 
     [Fact]
     public async Task A_second_handoff_in_a_turn_keeps_the_first()
     {
         var (services, twilio) = Services(relayTurn: true);
-        var first = new RelayHandoff(ConversationRelayHandoff.Transfer, "Let me connect you.", "+15550142");
+        var first = new RelayHandoff(ConversationRelayHandoff.Transfer, "+15550142");
         twilio.PendingRelayHandoff = first;
-        var hangUp = new HangupPhoneCallFn(services, NullLogger<HangupPhoneCallFn>.Instance,
-            services.GetRequiredService<TwilioSetting>());
 
-        Assert.True(await hangUp.Execute(Call(new { reason = "Done.", response_content = "Goodbye!" })));
+        Assert.True(await HangUp(services).Execute(Call(new { reason = "Done.", response_content = "Goodbye!" })));
 
         Assert.Same(first, twilio.PendingRelayHandoff);
     }
@@ -117,6 +108,11 @@ public class TwilioRelayHandoffFunctionTests
             CurrentAgentId = "relay-agent",
             FunctionArgs = JsonSerializer.Serialize(args)
         };
+    }
+
+    private static HangupPhoneCallFn HangUp(IServiceProvider services)
+    {
+        return new HangupPhoneCallFn(services, NullLogger<HangupPhoneCallFn>.Instance, services.GetRequiredService<TwilioSetting>());
     }
 
     private static TransferPhoneCallFn Transfer(IServiceProvider services)
