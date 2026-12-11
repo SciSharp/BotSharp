@@ -45,28 +45,45 @@ public class TwilioConversationRelayController : TwilioController
 
         var twilio = _services.GetRequiredService<TwilioService>();
         var (action, transferTo) = GetHandoff(request.HandoffData);
-
-        // To the number the transfer named (the session said its line already), else to the CSR line
-        if (action == ConversationRelayHandoff.Transfer && !string.IsNullOrEmpty(transferTo))
-        {
-            await HookEmitter.Emit<ITwilioSessionHook>(_services,
-                async hook => await hook.OnAgentTransferring(request, _settings), request.AgentId);
-            return TwiML(TransferRedirect(_settings.CallbackHost, request.AgentId, request.ConversationId, transferTo));
-        }
-        if (action == ConversationRelayHandoff.Transfer && !string.IsNullOrEmpty(_settings.CsrAgentNumber))
-        {
-            await HookEmitter.Emit<ITwilioSessionHook>(_services,
-                async hook => await hook.OnAgentTransferring(request, _settings), request.AgentId);
-            return TwiML(twilio.DialCsrAgent(string.Empty));
-        }
-
         var callStillUp = !string.Equals(request.CallStatus, "completed", StringComparison.OrdinalIgnoreCase);
         var canReconnect = request.Reconnects < _settings.ConversationRelay.MaxReconnects;
 
-        // A session whose playback was stuck dropped its socket and kept what never finished playing: a new session says it.
-        // Nothing is told to the hooks, as the call goes on. Whatever status Twilio gives the dropped session.
-        var resume = action == null && callStillUp && canReconnect ? await _resumes.TakeAsync(request.ConversationId) : null;
-        if (resume != null)
+        // A session that dropped its socket kept what comes next: a hang-up or transfer whose line stalled
+        // (HandoffEndGraceSeconds), or the lines a stuck playback never finished (StuckPlaybackSeconds). Whatever status
+        // Twilio gives the dropped session.
+        var resume = action == null && callStillUp ? await _resumes.TakeAsync(request.ConversationId) : null;
+        if (ReadHandoff(resume) is { } kept)
+        {
+            _logger.LogWarning($"ConversationRelay for conversation {request.ConversationId} stalled on its last line: " +
+                $"carrying out its {kept.Action} here.");
+            (action, transferTo) = (kept.Action, kept.TransferTo);
+            resume = null;
+        }
+
+        // A transfer, while the caller is still on the line: to the number it named (the session said its line already),
+        // else to the CSR line. With neither there is nowhere to put the call: it is hung up, and told as a hang-up.
+        if (action == ConversationRelayHandoff.Transfer && callStillUp)
+        {
+            if (!string.IsNullOrEmpty(transferTo))
+            {
+                await HookEmitter.Emit<ITwilioSessionHook>(_services,
+                    async hook => await hook.OnAgentTransferring(request, _settings), request.AgentId);
+                return TwiML(twilio.TransferRedirect(request.AgentId, request.ConversationId, transferTo));
+            }
+            if (!string.IsNullOrEmpty(_settings.CsrAgentNumber))
+            {
+                await HookEmitter.Emit<ITwilioSessionHook>(_services,
+                    async hook => await hook.OnAgentTransferring(request, _settings), request.AgentId);
+                return TwiML(twilio.DialCsrAgent(string.Empty));
+            }
+            _logger.LogError($"ConversationRelay for conversation {request.ConversationId} ended with a transfer that names " +
+                "no number, and no CsrAgentNumber is set: the call is hung up.");
+            action = ConversationRelayHandoff.HangUp;
+        }
+
+        // A session whose playback was stuck: a new session says what never finished playing. Nothing is told to the hooks,
+        // as the call goes on.
+        if (resume != null && canReconnect)
         {
             _logger.LogWarning($"Reconnecting ConversationRelay for conversation {request.ConversationId}: its playback was " +
                 $"stuck (attempt {request.Reconnects + 1}).");
@@ -74,7 +91,7 @@ public class TwilioConversationRelayController : TwilioController
                 request.Reconnects + 1, resume));
         }
 
-        if (request.SessionStatus == "failed" && callStillUp && canReconnect)
+        if (action == null && request.SessionStatus == "failed" && callStillUp && canReconnect)
         {
             _logger.LogWarning($"Reconnecting ConversationRelay for conversation {request.ConversationId} " +
                 $"(attempt {request.Reconnects + 1}).");
@@ -88,7 +105,8 @@ public class TwilioConversationRelayController : TwilioController
             await HookEmitter.Emit<ITwilioSessionHook>(_services,
                 async hook => await hook.OnAgentHangUp(request), request.AgentId);
         }
-        else if (action == null && !callStillUp)
+        // The caller hung up: on their own, or while a transfer's line played (no transfer happened, so none is told)
+        else if (!callStillUp)
         {
             // The WebSocket may still be finishing the turn the caller hung up on; it saves the conversation when it does
             var wait = TimeSpan.FromSeconds(_settings.ConversationRelay.CallerHangUpWaitSeconds);
@@ -109,21 +127,22 @@ public class TwilioConversationRelayController : TwilioController
     }
 
     /// <summary>
-    /// Sends the call on to the endpoint every transfer of a call uses, /twilio/voice/transfer-call, to put it through to
-    /// <paramref name="number"/>
+    /// The hang-up or transfer a stalled session kept (ConversationRelayResume.Handoff); null for anything else
     /// </summary>
-    /// <remarks>
-    /// Why not dial here: what an application adds to that endpoint applies to these transfers too (RSP answers a test
-    /// phone's transfer there without dialing the representatives' line). The line is not passed on: the session said it.
-    /// The number is escaped, as a bare "+" in a query string reads back as a space.
-    /// </remarks>
-    public static VoiceResponse TransferRedirect(string callbackHost, string? agentId, string? conversationId, string number)
+    private static ConversationRelayResumeHandoff? ReadHandoff(string? resume)
     {
-        var url = $"{callbackHost}/twilio/voice/transfer-call?agent-id={Uri.EscapeDataString(agentId ?? string.Empty)}"
-            + $"&conversation-id={Uri.EscapeDataString(conversationId ?? string.Empty)}&transfer-to={Uri.EscapeDataString(number)}";
-        var response = new VoiceResponse();
-        response.Redirect(new Uri(url), global::Twilio.Http.HttpMethod.Post);
-        return response;
+        if (string.IsNullOrEmpty(resume))
+        {
+            return null;
+        }
+        try
+        {
+            return JsonSerializer.Deserialize<ConversationRelayResume>(resume)?.Handoff;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     /// <summary>

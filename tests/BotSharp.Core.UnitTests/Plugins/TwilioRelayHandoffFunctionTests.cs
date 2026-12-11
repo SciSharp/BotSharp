@@ -39,7 +39,7 @@ public class TwilioRelayHandoffFunctionTests
     }
 
     [Fact]
-    public async Task A_hang_up_without_a_line_ends_the_turn_saying_nothing()
+    public async Task A_hang_up_without_a_line_has_the_model_say_its_own_goodbye()
     {
         var (services, twilio) = Services(relayTurn: true);
         var message = Call(new { reason = "Silence." });
@@ -48,8 +48,22 @@ public class TwilioRelayHandoffFunctionTests
 
         Assert.Equal(new RelayHandoff(ConversationRelayHandoff.HangUp), twilio.PendingRelayHandoff);
         Assert.Null(twilio.PendingRedirect);
-        Assert.Equal(string.Empty, message.Content);
-        Assert.True(message.StopCompletion);
+        // Ending at once said nothing before the call ended (PR review)
+        Assert.StartsWith("Say a short goodbye", message.Content);
+        Assert.False(message.StopCompletion);
+    }
+
+    [Fact]
+    public async Task A_transfer_without_a_line_has_the_model_say_its_own()
+    {
+        var (services, twilio) = Services(relayTurn: true);
+        var message = Call(new { phone_number = "+15550142" });
+
+        Assert.True(await Transfer(services).Execute(message));
+
+        Assert.Equal(new RelayHandoff(ConversationRelayHandoff.Transfer, "+15550142"), twilio.PendingRelayHandoff);
+        Assert.StartsWith("Tell the caller now", message.Content);
+        Assert.False(message.StopCompletion);
     }
 
     [Fact]
@@ -92,8 +106,8 @@ public class TwilioRelayHandoffFunctionTests
     [Fact]
     public void A_transfer_the_session_ended_with_goes_on_to_the_transfer_endpoint()
     {
-        var twiml = TwilioConversationRelayController.TransferRedirect("https://callbacks.example.test", "relay-agent", "conv-1",
-            "+15550142").ToString();
+        var (services, twilio) = Services(relayTurn: true);
+        var twiml = twilio.TransferRedirect("relay-agent", "conv-1", "+15550142").ToString();
 
         // The endpoint every transfer uses, where an application can still answer it (RSP's test phones); the number escaped
         Assert.Contains("<Redirect method=\"POST\">https://callbacks.example.test/twilio/voice/transfer-call?agent-id=relay-agent"

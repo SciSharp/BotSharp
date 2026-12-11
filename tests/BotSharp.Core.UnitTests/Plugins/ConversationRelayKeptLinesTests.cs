@@ -419,6 +419,79 @@ public class ConversationRelayKeptLinesTests
         Assert.DoesNotContain(goodbye, call.Socket.SentTexts());
     }
 
+    [Fact]
+    public async Task A_handoff_end_twilio_never_acts_on_is_kept_for_its_callback_and_the_socket_dropped()
+    {
+        var call = Call.Start(Settings(relay =>
+            {
+                relay.ResponseWatchdogIntervals = [];
+                relay.HandoffEndGraceSeconds = 0.2;
+            }),
+            (_, _) => Task.FromResult<AssistantMessage?>(new AssistantMessage
+            {
+                Content = "Connecting you.", HumanIntervationNeeded = true, TransferTo = "+15550142", KeepUninterrupted = true
+            }));
+
+        // The line stalls: Twilio never closes the socket
+        await WaitUntil(() => call.Socket.State == WebSocketState.Aborted);
+        call.Socket.Close();
+        await call.Run.WaitAsync(Patience);
+
+        var kept = JsonSerializer.Deserialize<ConversationRelayResume>(Assert.Single(call.Resumes))!;
+        Assert.Equal(ConversationRelayHandoff.Transfer, kept.Handoff!.Action);
+        Assert.Equal("+15550142", kept.Handoff.TransferTo);
+        Assert.Empty(kept.Lines);
+    }
+
+    [Fact]
+    public async Task A_handoff_end_twilio_acts_on_keeps_nothing()
+    {
+        var call = Call.Start(Settings(relay =>
+            {
+                relay.ResponseWatchdogIntervals = [];
+                relay.HandoffEndGraceSeconds = 0.2;
+            }),
+            (_, _) => Task.FromResult<AssistantMessage?>(new AssistantMessage
+            {
+                Content = "Bye.", ConversationEnd = true, KeepUninterrupted = true
+            }));
+
+        await WaitUntil(() => call.Socket.SentEnd);
+        // Twilio played the line and closed the socket
+        await call.HangUpAsync();
+        await Task.Delay(TimeSpan.FromSeconds(2));
+
+        Assert.Empty(call.Resumes);
+        Assert.NotEqual(WebSocketState.Aborted, call.Socket.State);
+    }
+
+    [Fact]
+    public async Task What_the_model_streamed_before_a_tool_call_is_kept_as_said()
+    {
+        const string goodbye = "Thanks for calling. Goodbye!";
+        var call = Call.Start(Settings(relay =>
+            {
+                relay.ResponseWatchdogIntervals = [];
+                relay.StreamReplies = true;
+            }),
+            async (_, callbacks) =>
+            {
+                await callbacks.OnStreamText!("Okay, that's everything I need. ");
+                // The model called the hang-up tool: the tool call is stored with its result, not these words
+                await callbacks.OnStreamEndedWithToolCall!();
+                callbacks.HandoffPending = () => true;
+                await callbacks.OnStreamText!(goodbye);
+                return new AssistantMessage { Content = goodbye, ConversationEnd = true, KeepUninterrupted = true };
+            });
+
+        await WaitUntil(() => call.Socket.SentEnd);
+        await call.HangUpAsync();
+
+        Assert.Equal(new[] { ("Okay, that's everything I need.", ConversationRelayLabels.BeforeTool) },
+            call.Kept.Select(kept => (kept.Text, kept.Label)));
+        Assert.Equal(new[] { "Okay, that's everything I need. ", goodbye }, call.Socket.SentTexts().Where(text => text.Length > 0));
+    }
+
     // What the voice says (ITwilioSpeechHook): the voice's words go out, the session keeps the model's
 
     [Fact]
@@ -713,6 +786,7 @@ public class ConversationRelayKeptLinesTests
     {
         public FakeWebSocket Socket { get; } = new();
         public ConcurrentQueue<(string Text, string Label, DateTime SaidUtc)> Kept { get; } = new();
+        public ConcurrentQueue<string> Resumes { get; } = new();
         public Task Run { get; private set; } = Task.CompletedTask;
 
         /// <param name="prompt">What the caller says first; null says nothing</param>
@@ -728,6 +802,11 @@ public class ConversationRelayKeptLinesTests
                     call.Kept.Enqueue((text, label, saidUtc));
                     return Task.CompletedTask;
                 }),
+                resume =>
+                {
+                    call.Resumes.Enqueue(resume);
+                    return Task.CompletedTask;
+                },
                 formatSpeech: formatSpeech);
             call.Run = session.RunAsync(CancellationToken.None);
             call.Socket.Receive(new { type = "setup", callSid = "CA1", from = "+15550100", to = "+15550199", direction = "inbound" });

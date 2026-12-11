@@ -79,9 +79,9 @@ public class TransferPhoneCallFn : IFunctionCallback
             twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.Transfer, args.PhoneNumber);
             if (string.IsNullOrEmpty(args.TransitionMessage))
             {
-                // No line: the session puts the call through at once, saying nothing
-                message.Content = string.Empty;
-                message.StopCompletion = true;
+                // No line: the model's own reply is the line, as on any turn (ending at once said nothing before the call
+                // ended, PR review). Asked from code, the flow's reply is.
+                message.Content = "Tell the caller now, in one short sentence, that you are putting them through; the call is transferred after it.";
                 return true;
             }
             // Told plainly to say it now, as on a realtime call. No StopCompletion: the model's next reply is the line.

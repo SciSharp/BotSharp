@@ -197,6 +197,24 @@ public class TwilioService
         return response;
     }
 
+    /// <summary>
+    /// Sends the call on to the endpoint every transfer of a call uses, /twilio/voice/transfer-call, to put it through to
+    /// <paramref name="number"/>, once its ConversationRelay session said the line
+    /// </summary>
+    /// <remarks>
+    /// Why not dial here: what an application adds to that endpoint applies to these transfers too (RSP answers a test
+    /// phone's transfer there without dialing the representatives' line). The line is not passed on: the session said it.
+    /// The number is escaped, as a bare "+" in a query string reads back as a space.
+    /// </remarks>
+    public VoiceResponse TransferRedirect(string? agentId, string? conversationId, string number)
+    {
+        var url = $"{_settings.CallbackHost}/twilio/voice/transfer-call?agent-id={Uri.EscapeDataString(agentId ?? string.Empty)}"
+            + $"&conversation-id={Uri.EscapeDataString(conversationId ?? string.Empty)}&transfer-to={Uri.EscapeDataString(number)}";
+        var response = new VoiceResponse();
+        response.Redirect(new Uri(url), global::Twilio.Http.HttpMethod.Post);
+        return response;
+    }
+
     public VoiceResponse DialCsrAgent(string speechPath)
     {
         var response = new VoiceResponse();

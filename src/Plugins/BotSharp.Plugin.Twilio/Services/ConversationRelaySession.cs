@@ -154,6 +154,9 @@ public class ConversationRelaySession
     private static readonly TimeSpan CrossedPlaybackStop = TimeSpan.FromSeconds(1);
     // When everything said should have finished playing, by its length (EstimateSpeech)
     private DateTime _playedByUtc = DateTime.MinValue;
+
+    // Cancelled once the session is over (RunAsync)
+    private CancellationToken _runToken;
     // How many times the call's relay has been connected again (ConversationRelayParameters.Reconnects)
     private int _reconnects;
 
@@ -213,6 +216,7 @@ public class ConversationRelaySession
     public async Task RunAsync(CancellationToken cancellationToken)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        _runToken = cts.Token;
         var idleWatch = WatchIdleAsync(cts.Token);
         try
         {
@@ -1446,7 +1450,8 @@ public class ConversationRelaySession
     /// <summary>
     /// Ends the utterance being streamed, so what follows (an indication, the next response) is spoken on its own.
     /// </summary>
-    private async Task CloseUtteranceAsync()
+    /// <returns>The utterance closed, with when it started; null when none was open</returns>
+    private async Task<(string Text, DateTime StartUtc)?> CloseUtteranceAsync()
     {
         await FlushSpeechAsync();
         bool keep;
@@ -1454,10 +1459,11 @@ public class ConversationRelaySession
         {
             if (!_utteranceOpen)
             {
-                return;
+                return null;
             }
             keep = _utteranceKeptUninterrupted;
         }
+        (string Text, DateTime StartUtc)? closed = null;
 
         // Closed only once the send lock is held, so nothing else (a filler) can go out between the utterance being
         // marked closed and its closing frame, and the silence clock already counts the closed line when a filler
@@ -1471,6 +1477,7 @@ public class ConversationRelaySession
             _utteranceOpen = false;
             _lastStreamSegment = _streamSegment.ToString();
             _streamSegment.Clear();
+            closed = (_lastStreamSegment, _utteranceStartUtc);
             MarkSpeaking(EstimateSpeech(_lastStreamSegment.Length));
             RememberUtterance(_lastStreamSegment, _utteranceStartMark, keep);
             // Cut into while it streamed: the caller's words are about it, so it dates from when it started and keeps
@@ -1485,6 +1492,7 @@ public class ConversationRelaySession
             }
             return true;
         }, TextFrame(string.Empty, last: true, keep));
+        return closed;
     }
 
     /// <summary>
@@ -1618,10 +1626,18 @@ public class ConversationRelaySession
         await SpeakIndicationAsync(indication);
     }
 
+    /// <remarks>
+    /// What the model streamed before the tool call is kept in the history as said (<see cref="ConversationRelayLabels.BeforeTool"/>):
+    /// the conversation stores the tool call with the tool's result, and the turn's reply is what the model writes after
+    /// it (a hang-up or transfer's line), so the caller heard words the history did not show (BotSharp PR 1530 review).
+    /// </remarks>
     private async Task CloseUtteranceBeforeToolAsync()
     {
         MarkToolCalled();
-        await CloseUtteranceAsync();
+        if (await CloseUtteranceAsync() is { } said)
+        {
+            await KeepSaidAsync(said.Text, ConversationRelayLabels.BeforeTool, said.StartUtc);
+        }
     }
 
     /// <summary>
@@ -1728,6 +1744,74 @@ public class ConversationRelaySession
         }
 
         await SendEndAsync(action, transferTo);
+        _ = WatchEndAsync(action, transferTo);
+    }
+
+    /// <summary>
+    /// Carries out the hang-up or transfer of an "end" Twilio does not act on: once what was said should long have
+    /// played (ConversationRelaySetting.HandoffEndGraceSeconds) with the socket still open, keeps the handoff for Twilio's
+    /// callback (<see cref="ConversationRelayResumes"/>) and drops the socket, as for a stuck playback
+    /// (<see cref="ReconnectIfStuckAsync"/>). The callback then hangs up or puts the call through.
+    /// </summary>
+    /// <remarks>
+    /// Why: Twilio acts on "end" only once what is queued has played, and an uninterruptible line has been seen to stall
+    /// until the caller spoke; a hang-up or transfer line is uninterruptible, so the call would never be put through.
+    /// </remarks>
+    private async Task WatchEndAsync(string action, string? transferTo)
+    {
+        var grace = _relay.HandoffEndGraceSeconds;
+        if (grace <= 0)
+        {
+            return;
+        }
+
+        TimeSpan wait;
+        lock (_sync)
+        {
+            var now = DateTime.UtcNow;
+            wait = (_playedByUtc > now ? _playedByUtc - now : TimeSpan.Zero) + TimeSpan.FromSeconds(grace);
+        }
+        try
+        {
+            await Task.Delay(wait, _runToken);
+        }
+        catch (OperationCanceledException)
+        {
+            // Twilio closed the socket: it acted on the end
+            return;
+        }
+        if (_socket.State != WebSocketState.Open)
+        {
+            return;
+        }
+
+        _logger.LogWarning($"ConversationRelay for conversation {_conversationId} sent \"end\" ({action}) and Twilio has not " +
+            $"acted on it {wait.TotalSeconds:0.0} s later: its last line seems stalled. Dropping the socket so the {action} is " +
+            "carried out by Twilio's callback.");
+        if (_keepResume != null)
+        {
+            try
+            {
+                await _keepResume(JsonSerializer.Serialize(new ConversationRelayResume
+                {
+                    Handoff = new ConversationRelayResumeHandoff { Action = action, TransferTo = transferTo }
+                }));
+            }
+            catch (Exception ex)
+            {
+                // The callback then finds a failed session and connects the call again; its next turn may hang up or transfer
+                _logger.LogWarning(ex, $"Could not keep the {action} of conversation {_conversationId}.");
+            }
+        }
+        await _sendLock.WaitAsync();
+        try
+        {
+            _socket.Abort();
+        }
+        finally
+        {
+            _sendLock.Release();
+        }
     }
 
     /// <summary>

@@ -59,9 +59,9 @@ public class HangupPhoneCallFn : IFunctionCallback
             twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.HangUp);
             if (string.IsNullOrEmpty(args.ResponseContent))
             {
-                // No line: the session hangs up at once, saying nothing
-                message.Content = string.Empty;
-                message.StopCompletion = true;
+                // No line: the model's own reply is the line, as on any turn (ending at once said nothing before the call
+                // ended, PR review). Asked from code, the flow's reply is.
+                message.Content = "Say a short goodbye to the caller now; the call ends after it.";
                 return true;
             }
             // Told plainly to say it now, as on a realtime call. No StopCompletion: the model's next reply is the line.

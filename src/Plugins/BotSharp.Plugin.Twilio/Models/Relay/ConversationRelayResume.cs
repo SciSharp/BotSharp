@@ -24,6 +24,25 @@ public class ConversationRelayResume
     /// What the flow said to say if the caller stays silent until the hang-up (ConversationRelayStates.GoodbyeOnSilence)
     /// </summary>
     public string? GoodbyeOnSilence { get; set; }
+
+    /// <summary>
+    /// The hang-up or transfer the session had sent "end" for when its playback stalled: Twilio's callback carries it out
+    /// instead of connecting the call again (ConversationRelaySetting.HandoffEndGraceSeconds)
+    /// </summary>
+    public ConversationRelayResumeHandoff? Handoff { get; set; }
+}
+
+public class ConversationRelayResumeHandoff
+{
+    /// <summary>
+    /// <see cref="ConversationRelayHandoff.HangUp"/> or <see cref="ConversationRelayHandoff.Transfer"/>
+    /// </summary>
+    public string Action { get; set; } = string.Empty;
+
+    /// <summary>
+    /// For a transfer, the number to put the call through to; null for the CSR line
+    /// </summary>
+    public string? TransferTo { get; set; }
 }
 
 public class ConversationRelayResumeLine

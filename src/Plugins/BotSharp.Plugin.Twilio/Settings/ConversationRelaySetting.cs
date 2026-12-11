@@ -72,6 +72,20 @@ public class ConversationRelaySetting
     public double CallerHangUpWaitSeconds { get; set; } = 10;
 
     /// <summary>
+    /// Seconds past the moment everything said should have finished playing, after the session sent Twilio "end" (a
+    /// hang-up or transfer), with the socket still open, before the session takes the playback as stuck: it keeps the
+    /// handoff (<see cref="Services.ConversationRelayResumes"/>) and drops the socket, and Twilio's callback carries the
+    /// handoff out. 0 turns it off.
+    /// </summary>
+    /// <remarks>
+    /// Why: Twilio acts on "end" only once what is queued has played, and an uninterruptible line has been seen to stall,
+    /// its playback counted two characters short, until the caller spoke. A hang-up or transfer line is uninterruptible, so
+    /// the call would never be put through, a safety transfer included (BotSharp PR 1530 review). Before, the line played
+    /// after a redirect, outside the relay.
+    /// </remarks>
+    public double HandoffEndGraceSeconds { get; set; } = 10;
+
+    /// <summary>
     /// Verify the X-Twilio-Signature header of the WebSocket handshake. Needs Twilio:RequestValidation:AuthToken;
     /// without it every handshake is refused
     /// </summary>
