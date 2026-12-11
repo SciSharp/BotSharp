@@ -477,7 +477,8 @@ public class ConversationRelaySession
                     // The caller talked over a reply still being streamed: don't send the rest of it. A stream already
                     // dropped (the turn timed out and the apology is playing, or the caller cut in before) or a
                     // session that ended is not cut in on again
-                    if (_isProcessing && _streamedThisTurn && !_dropStream && !_ended)
+                    // A turn with a hang-up or transfer under way is saying its line: that is not dropped (HandoffPending)
+                    if (_isProcessing && _streamedThisTurn && !_dropStream && !_ended && !HandoffPending())
                     {
                         _dropStream = true;
                         _cutInMidReply = true;
@@ -665,8 +666,14 @@ public class ConversationRelaySession
     {
         return _relay.StreamReplies && _turnCallbacks != null && !_turnFromKeypad
             && !_turnReplied && !_superseded && !_streamedThisTurn && !_spokeThisTurn && !_toolCalledThisTurn
-            && !_keptUninterrupted;
+            && !_keptUninterrupted && !HandoffPending();
     }
+
+    /// <summary>
+    /// Whether the turn has a hang-up or transfer under way (<see cref="AgentTurnCallbacks.HandoffPending"/>): what it says
+    /// from then on is its line, said whatever the caller says meanwhile, since no turn comes next to answer them
+    /// </summary>
+    private bool HandoffPending() => _turnCallbacks?.HandoffPending?.Invoke() == true;
 
     /// <summary>
     /// Whether the flow keeps what the agent says now uninterrupted; call on the turn only
@@ -708,6 +715,7 @@ public class ConversationRelaySession
             {
                 OnIndication = SpeakToolIndicationAsync,
                 OnTurnStarted = ReadFlowAtTurnStartAsync,
+                CarriesOutHandoffs = true,
                 OnStreamText = stream ? StreamTextAsync : null,
                 OnStreamStarted = stream ? StartStreamAsync : null,
                 // A line said before a slow tool ("Okay, that's everything I need") is spoken now, and the watchdog
@@ -881,7 +889,7 @@ public class ConversationRelaySession
             }, keepUninterrupted: reply.KeepUninterrupted);
             if (reply.HumanIntervationNeeded)
             {
-                await EndAsync(ConversationRelayHandoff.Transfer);
+                await EndAsync(ConversationRelayHandoff.Transfer, reply.TransferTo);
                 return;
             }
             if (reply.ConversationEnd)
@@ -1680,14 +1688,16 @@ public class ConversationRelaySession
         string? heard;
         lock (_sync)
         {
-            if (_superseded)
+            var handoff = HandoffPending();
+            if (_superseded && !handoff)
             {
                 return final.Length == 0
                     ? "[the caller went on talking before anything was said]"
                     : ConversationRelayCutIn.MarkNeverSaid(final);
             }
             // Nothing of it went out before the call ended, and nothing is said once it has (SpeakAsync)
-            if (_ended && !_streamedThisTurn && final.Length > 0)
+            // A handoff's line is said after what the turn streamed, so the call ending first means it went unsaid
+            if (_ended && (!_streamedThisTurn || handoff) && final.Length > 0)
             {
                 return $"[the call ended before this was said; the caller did not hear: \"{final}\"]";
             }
@@ -1743,8 +1753,9 @@ public class ConversationRelaySession
             }
             if (_dropStream)
             {
-                // The caller cut in; their words come next as a new turn
-                return string.Empty;
+                // The caller cut in; their words come next as a new turn. Not on a turn with a handoff under way: no turn
+                // comes next, and its line was not streamed (once it is pending nothing is dropped), so it is said whole.
+                return HandoffPending() ? final : string.Empty;
             }
             streamed = _lastStreamSegment.Trim();
         }
@@ -1885,7 +1896,8 @@ public class ConversationRelaySession
         }, payload);
     }
 
-    private async Task EndAsync(string action)
+    /// <param name="transferTo">For a transfer, the number to put the call through to; null for the CSR line</param>
+    private async Task EndAsync(string action, string? transferTo = null)
     {
         lock (_sync)
         {
@@ -1896,15 +1908,18 @@ public class ConversationRelaySession
             _ended = true;
         }
 
-        await SendEndAsync(action);
+        await SendEndAsync(action, transferTo);
     }
 
     /// <summary>
     /// Tells Twilio to end the session; the caller has already marked the session ended.
     /// </summary>
-    private async Task SendEndAsync(string action)
+    private async Task SendEndAsync(string action, string? transferTo = null)
     {
-        await SendAsync(new { type = "end", handoffData = JsonSerializer.Serialize(new { action }) });
+        var handoff = transferTo == null
+            ? JsonSerializer.Serialize(new { action })
+            : JsonSerializer.Serialize(new { action, transferTo });
+        await SendAsync(new { type = "end", handoffData = handoff });
     }
 
     private record PendingInput(string Content, string? Digits, DateTime ReceivedUtc);

@@ -8,6 +8,7 @@ using BotSharp.Abstraction.Agents.Enums;
 using BotSharp.Abstraction.Conversations;
 using BotSharp.Abstraction.Conversations.Models;
 using BotSharp.Plugin.Twilio.Models;
+using BotSharp.Plugin.Twilio.Models.Relay;
 using BotSharp.Plugin.Twilio.Services;
 using BotSharp.Plugin.Twilio.Settings;
 using Microsoft.Extensions.DependencyInjection;
@@ -257,6 +258,165 @@ public class ConversationRelayKeptLinesTests
         Assert.Equal(new[] { (line, ConversationRelayLabels.SaidAgain) }, call.Kept.Select(kept => (kept.Text, kept.Label)));
         Assert.Equal(new[] { line, line }, call.Socket.SentTexts());
         Assert.Equal(new bool?[] { null, null }, call.Socket.SentInterruptible());
+    }
+
+    // A hang-up or transfer the session carries out (AgentTurnCallbacks.CarriesOutHandoffs): its line is the reply, said
+    // whole in the call's voice, and the call ends once it has played
+
+    [Fact]
+    public async Task The_session_carries_out_every_turn_s_hang_up_or_transfer_itself()
+    {
+        bool? carries = null;
+        var call = Call.Start(Settings(relay => relay.ResponseWatchdogIntervals = []), (_, callbacks) =>
+        {
+            carries = callbacks.CarriesOutHandoffs;
+            return Task.FromResult<AssistantMessage?>(new AssistantMessage { Content = "Sure." });
+        });
+
+        await WaitUntil(() => carries != null);
+        await call.HangUpAsync();
+
+        // No setting turns it off: a flow that hangs up in its own code gets the same as the model
+        Assert.True(carries);
+    }
+
+    [Fact]
+    public async Task A_hang_up_line_is_said_whole_then_the_call_hangs_up()
+    {
+        const string goodbye = "Thanks for your time. Goodbye!";
+        string? stored = null;
+        var call = Call.Start(Settings(relay => relay.ResponseWatchdogIntervals = []), (_, callbacks) =>
+        {
+            callbacks.HandoffPending = () => true;
+            stored = callbacks.RewriteReply!(goodbye);
+            return Task.FromResult<AssistantMessage?>(new AssistantMessage
+            {
+                Content = goodbye, ConversationEnd = true, KeepUninterrupted = true
+            });
+        });
+
+        await WaitUntil(() => call.Socket.SentEnd);
+        await call.HangUpAsync();
+
+        Assert.Equal(goodbye, stored);
+        Assert.Equal(new[] { goodbye }, call.Socket.SentTexts());
+        Assert.Equal(new bool?[] { false }, call.Socket.SentInterruptible());
+        Assert.Equal(ConversationRelayHandoff.HangUp, call.Socket.SentHandoff()!.Value.GetProperty("action").GetString());
+        Assert.False(call.Socket.SentHandoff()!.Value.TryGetProperty("transferTo", out _));
+        Assert.Empty(call.Kept);
+    }
+
+    [Theory]
+    [InlineData("+15550142")]
+    // The CSR line the action callback falls back to
+    [InlineData(null)]
+    public async Task A_transfer_line_is_said_then_the_call_is_put_through(string? transferTo)
+    {
+        const string line = "Let me connect you with our office.";
+        var call = Call.Start(Settings(relay => relay.ResponseWatchdogIntervals = []), (_, _) =>
+            Task.FromResult<AssistantMessage?>(new AssistantMessage
+            {
+                Content = line, HumanIntervationNeeded = true, TransferTo = transferTo, KeepUninterrupted = true
+            }));
+
+        await WaitUntil(() => call.Socket.SentEnd);
+        await call.HangUpAsync();
+
+        Assert.Equal(new[] { line }, call.Socket.SentTexts());
+        var handoff = call.Socket.SentHandoff()!.Value;
+        Assert.Equal(ConversationRelayHandoff.Transfer, handoff.GetProperty("action").GetString());
+        Assert.Equal(transferTo, handoff.TryGetProperty("transferTo", out var to) ? to.GetString() : null);
+    }
+
+    [Fact]
+    public async Task A_hang_up_line_is_said_and_kept_as_said_though_the_caller_went_on_talking()
+    {
+        const string goodbye = "Have a good day. Goodbye!";
+        string? marked = null;
+        string? stored = null;
+        var call = Call.Start(Settings(relay =>
+            {
+                relay.ResponseWatchdogIntervals = [];
+                relay.StreamReplies = true;
+            }),
+            async (self, callbacks) =>
+            {
+                self.Socket.Receive(new { type = "prompt", voicePrompt = "Oh and one more thing", last = true });
+                // The prompt is read on the socket's loop: this turn's reply is dropped, unless a handoff is under way
+                await WaitUntil(() => callbacks.RewriteReply!(goodbye) != goodbye);
+                marked = callbacks.RewriteReply!(goodbye);
+                callbacks.HandoffPending = () => true;
+                stored = callbacks.RewriteReply!(goodbye);
+                return new AssistantMessage { Content = goodbye, ConversationEnd = true, KeepUninterrupted = true };
+            });
+
+        await WaitUntil(() => call.Socket.SentEnd);
+        await call.HangUpAsync();
+
+        Assert.StartsWith("[the caller went on talking", marked);
+        Assert.Equal(goodbye, stored);
+        Assert.Equal(new[] { goodbye }, call.Socket.SentTexts());
+    }
+
+    [Fact]
+    public async Task Once_a_handoff_is_under_way_the_line_streams_on_though_the_caller_talks()
+    {
+        const string goodbye = "Thanks for calling. Goodbye!";
+        var call = Call.Start(Settings(relay =>
+            {
+                relay.ResponseWatchdogIntervals = [];
+                relay.StreamReplies = true;
+            }),
+            async (self, callbacks) =>
+            {
+                // As TwilioConversationProcessor does once the hang-up tool has run: the model's next reply is the line
+                callbacks.HandoffPending = () => true;
+                callbacks.KeepUninterrupted = () => true;
+                await callbacks.OnStreamText!("Thanks for calling. ");
+                self.Socket.Receive(new { type = "prompt", voicePrompt = "Wait, one more thing", last = true });
+                await Task.Delay(TimeSpan.FromMilliseconds(200));
+                await callbacks.OnStreamText!("Goodbye!");
+                return new AssistantMessage { Content = goodbye, ConversationEnd = true, KeepUninterrupted = true };
+            });
+
+        await WaitUntil(() => call.Socket.SentEnd);
+        await call.HangUpAsync();
+
+        // Not superseded, not dropped, not said twice
+        Assert.Equal(new[] { "Thanks for calling. ", "Goodbye!" }, call.Socket.SentTexts().Where(text => text.Length > 0));
+        Assert.All(call.Socket.SentInterruptible(), interruptible => Assert.False(interruptible));
+    }
+
+    [Fact]
+    public async Task A_hang_up_line_the_call_ended_before_is_kept_as_never_said_though_the_turn_streamed()
+    {
+        const string goodbye = "Goodbye!";
+        var hungUp = new TaskCompletionSource();
+        string? stored = null;
+        var call = Call.Start(Settings(relay =>
+            {
+                relay.ResponseWatchdogIntervals = [];
+                relay.StreamReplies = true;
+            }),
+            async (_, callbacks) =>
+            {
+                // What the model wrote before it called the tool went out
+                await callbacks.OnStreamText!("Okay. ");
+                await hungUp.Task;
+                callbacks.HandoffPending = () => true;
+                stored = callbacks.RewriteReply!(goodbye);
+                return new AssistantMessage { Content = goodbye, ConversationEnd = true };
+            });
+
+        await WaitUntil(() => call.Socket.SentTexts().Count == 1);
+        call.Socket.Close();
+        // The session marks the call ended as soon as it reads the close
+        await Task.Delay(TimeSpan.FromMilliseconds(300));
+        hungUp.SetResult();
+        await call.Run.WaitAsync(Patience);
+
+        Assert.Equal($"[the call ended before this was said; the caller did not hear: \"{goodbye}\"]", stored);
+        Assert.DoesNotContain(goodbye, call.Socket.SentTexts());
     }
 
     // What the voice says (ITwilioSpeechHook): the voice's words go out, the session keeps the model's
@@ -924,6 +1084,17 @@ public class ConversationRelayKeptLinesTests
         }
 
         public bool SentEnd => Frames().Any(frame => frame.GetProperty("type").GetString() == "end");
+
+        /// <summary>
+        /// The handoff data of the end frame, for the action callback; null when the session has not ended the call
+        /// </summary>
+        public JsonElement? SentHandoff()
+        {
+            var end = Frames().FirstOrDefault(frame => frame.GetProperty("type").GetString() == "end");
+            return end.ValueKind == JsonValueKind.Undefined
+                ? null
+                : JsonDocument.Parse(end.GetProperty("handoffData").GetString()!).RootElement;
+        }
 
         /// <summary>
         /// A streamed utterance was closed (its last frame went out)

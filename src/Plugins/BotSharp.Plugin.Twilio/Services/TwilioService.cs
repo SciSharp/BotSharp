@@ -35,6 +35,23 @@ public class TwilioService
     /// </summary>
     public PendingRedirect? PendingRedirect;
 
+    /// <summary>
+    /// Set for a ConversationRelay turn, whose session carries out a hang-up or transfer itself
+    /// (<see cref="Models.AgentTurnCallbacks.CarriesOutHandoffs"/>); this scope is that turn's
+    /// </summary>
+    public bool RelayCarriesOutHandoffs;
+
+    /// <summary>
+    /// The hang-up or transfer of this turn, left to its ConversationRelay session (<see cref="RelayCarriesOutHandoffs"/>):
+    /// the turn's reply is its line, and once the session has said it, it ends with this handoff
+    /// </summary>
+    public RelayHandoff? PendingRelayHandoff;
+
+    /// <summary>
+    /// Whether a hang-up or transfer is already under way on this turn, for the realtime stream or the relay session
+    /// </summary>
+    public bool HandoffPending => PendingRedirect != null || PendingRelayHandoff != null;
+
     public TwilioService(TwilioSetting settings, IServiceProvider services, ILogger<TwilioService> logger)
     {
         _settings = settings;

@@ -13,6 +13,26 @@ public class AgentTurnCallbacks
     public Func<string, Task>? OnIndication { get; init; }
 
     /// <summary>
+    /// Whether the session carries out the turn's hang-up or transfer itself (util-twilio-hangup_phone_call,
+    /// util-twilio-transfer_phone_call), as the realtime stream does: the line is said as the turn's reply, kept in the
+    /// history as one, and the session ends once it has played. Set by the ConversationRelay session; the Gather flow
+    /// leaves it off, and its calls are still redirected.
+    /// </summary>
+    /// <remarks>
+    /// Why: the redirect played the line as an audio file after the session was gone, so the history kept the hang-up's
+    /// reason where the caller heard the goodbye and a transfer's line only as the tool's result, and no session hook was
+    /// told the call ended.
+    /// </remarks>
+    public bool CarriesOutHandoffs { get; init; }
+
+    /// <summary>
+    /// Set by the turn once it can read the conversation's states: whether the turn has a hang-up or transfer under way
+    /// (<see cref="CarriesOutHandoffs"/>). What the turn says from then on is its line: said whatever the caller says
+    /// meanwhile, never dropped for it, and not kept as never said for it. Read live, like <see cref="KeepUninterrupted"/>.
+    /// </summary>
+    public Func<bool>? HandoffPending { get; set; }
+
+    /// <summary>
     /// When set, the turn streams: called for each piece of reply text as the model writes it
     /// </summary>
     public Func<string, Task>? OnStreamText { get; init; }

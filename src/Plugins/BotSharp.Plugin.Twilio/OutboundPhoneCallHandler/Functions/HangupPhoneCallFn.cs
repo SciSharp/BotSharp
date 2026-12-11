@@ -2,6 +2,7 @@ using BotSharp.Abstraction.Files;
 using BotSharp.Abstraction.Routing;
 using BotSharp.Core.Infrastructures;
 using BotSharp.Plugin.Twilio.Models;
+using BotSharp.Plugin.Twilio.Models.Relay;
 using BotSharp.Plugin.Twilio.OutboundPhoneCallHandler.LlmContexts;
 using BotSharp.Plugin.Twilio.Services;
 
@@ -45,8 +46,26 @@ public class HangupPhoneCallFn : IFunctionCallback
         var twilio = _services.GetRequiredService<TwilioService>();
 
         // A hang-up or transfer is already under way: keep it rather than replace it
-        if (twilio.PendingRedirect != null)
+        if (twilio.HandoffPending)
         {
+            return true;
+        }
+
+        // On a ConversationRelay call, as on a realtime one, the model says the line as its reply, and the session hangs up
+        // once it has played. The call is not redirected and no audio file is made. Asked from a flow's own code
+        // (InvokeSource.Routing), no completion follows: the flow puts the line in its own reply.
+        if (twilio.RelayCarriesOutHandoffs)
+        {
+            twilio.PendingRelayHandoff = new RelayHandoff(ConversationRelayHandoff.HangUp);
+            if (string.IsNullOrEmpty(args.ResponseContent))
+            {
+                // No line: the session hangs up at once, saying nothing
+                message.Content = string.Empty;
+                message.StopCompletion = true;
+                return true;
+            }
+            // Told plainly to say it now, as on a realtime call. No StopCompletion: the model's next reply is the line.
+            message.Content = $"Say this to the caller now: \"{args.ResponseContent}\"";
             return true;
         }
 

@@ -6,6 +6,7 @@ using BotSharp.Abstraction.Routing;
 using BotSharp.Core.Infrastructures;
 using BotSharp.Plugin.Twilio.Interfaces;
 using BotSharp.Plugin.Twilio.Models;
+using BotSharp.Plugin.Twilio.Models.Relay;
 using Microsoft.AspNetCore.Http;
 using System.Security.Claims;
 using Task = System.Threading.Tasks.Task;
@@ -106,11 +107,16 @@ public static class TwilioConversationProcessor
             }
         }
 
+        var twilio = sp.GetRequiredService<TwilioService>();
         if (callbacks != null)
         {
-            // Read live while the turn runs, so a tool that turns it on (a confirmation number coming up) covers what
-            // the agent says after it in the same turn
-            callbacks.KeepUninterrupted = () => conv.States.GetState(ConversationRelayStates.KeepUninterrupted) == "true";
+            // On ConversationRelay the hang-up and transfer tools leave the handoff to the session (PendingRelayHandoff)
+            twilio.RelayCarriesOutHandoffs = callbacks.CarriesOutHandoffs;
+            callbacks.HandoffPending = () => twilio.PendingRelayHandoff != null;
+            // Read live while the turn runs, so a tool that turns it on (a confirmation number coming up, a hang-up or
+            // transfer whose line comes next) covers what the agent says after it in the same turn
+            callbacks.KeepUninterrupted = () => twilio.PendingRelayHandoff != null
+                || conv.States.GetState(ConversationRelayStates.KeepUninterrupted) == "true";
             if (callbacks.LastReplyCutOff)
             {
                 conv.States.SetState(ConversationRelayStates.LastReplyCutOff, "true", source: StateSource.Application);
@@ -159,13 +165,18 @@ public static class TwilioConversationProcessor
                     // ahead of it
                     await KeepSaidLines(sp, message.AgentId, message.ConversationId, inputMsg.MessageId,
                         ConversationRelayLabels.Filler, callbacks?.TakeFillers() ?? []);
+                    // A hang-up or transfer left to the session: the reply is its line, said and kept like any reply
+                    var handoff = callbacks != null ? twilio.PendingRelayHandoff : null;
                     // What the caller is told, which a rewrite below must not change
                     var spoken = msg.Content;
                     RewriteForHistory(msg, callbacks);
                     reply = new AssistantMessage()
                     {
-                        ConversationEnd = msg.Instruction?.ConversationEnd ?? false,
-                        HumanIntervationNeeded = string.Equals("human_intervention_needed", msg.FunctionName),
+                        ConversationEnd = handoff?.Action == ConversationRelayHandoff.HangUp
+                            || (msg.Instruction?.ConversationEnd ?? false),
+                        HumanIntervationNeeded = handoff?.Action == ConversationRelayHandoff.Transfer
+                            || string.Equals("human_intervention_needed", msg.FunctionName),
+                        TransferTo = handoff?.TransferTo,
                         Content = spoken,
                         MessageId = msg.MessageId,
                         KeepUninterrupted = callbacks?.KeepUninterrupted?.Invoke() ?? false,
