@@ -17,9 +17,10 @@ namespace BotSharp.Plugin.AgentTesting.Services;
 /// <summary>
 /// The layer that talks to a real BotSharp conversation. Deliberately untested by unit tests --
 /// testing it would amount to testing BotSharp itself, and its correctness is established by the
-/// end-to-end smoke run instead. The one exception is which instruct states InstructAsync sets before
-/// Execute (BotSharpAgentConversationDriverTests), since nothing else catches a missing one. Before changing anything here, check the real signatures in the
-/// BotSharp source: they have changed between versions, and this implementation was written against
+/// end-to-end smoke run instead. The one exception is which instruct states InstructAsync sets
+/// before Execute (BotSharpAgentConversationDriverTests), since nothing else catches a missing one.
+/// Before changing anything here, check the real signatures in the BotSharp source: they have
+/// changed between versions, and this implementation was written against
 /// the sibling worktree's source rather than from documentation.
 ///
 /// How `ct` is handled: neither SendMessage nor InvokeFunction takes a CancellationToken, and
