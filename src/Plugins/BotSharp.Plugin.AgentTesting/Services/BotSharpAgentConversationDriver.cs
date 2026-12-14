@@ -17,7 +17,8 @@ namespace BotSharp.Plugin.AgentTesting.Services;
 /// <summary>
 /// The layer that talks to a real BotSharp conversation. Deliberately untested by unit tests --
 /// testing it would amount to testing BotSharp itself, and its correctness is established by the
-/// end-to-end smoke run instead. Before changing anything here, check the real signatures in the
+/// end-to-end smoke run instead. The one exception is which instruct states InstructAsync sets before
+/// Execute (BotSharpAgentConversationDriverTests), since nothing else catches a missing one. Before changing anything here, check the real signatures in the
 /// BotSharp source: they have changed between versions, and this implementation was written against
 /// the sibling worktree's source rather than from documentation.
 ///
@@ -169,6 +170,8 @@ public class BotSharpAgentConversationDriver : IAgentConversationDriver
         return new AgentReply(message?.Text ?? last?.Content, SerializeRichMessage(message));
     }
 
+    private const string TemplateInstruction = "#TEMPLATE#";
+
     public async Task<AgentReply> InstructAsync(
         string agentId, string templateName, string userMessage, IReadOnlyList<TestFile> files, CancellationToken ct)
     {
@@ -181,14 +184,14 @@ public class BotSharpAgentConversationDriver : IAgentConversationDriver
         // InstructModeController sets these states before Execute; instruct hooks read them to tell a
         // template call apart (e.g. which template it is), so set them the same way here.
         _conversations.States
-            .SetState(InstructStateConst.INSTRUCTION, "#TEMPLATE#", source: StateSource.External)
+            .SetState(InstructStateConst.INSTRUCTION, TemplateInstruction, source: StateSource.External)
             .SetState(InstructStateConst.INPUT_TEXT, userMessage, source: StateSource.External)
             .SetState(InstructStateConst.TEMPLATE_NAME, templateName, source: StateSource.External);
 
         var result = await _instructs.Execute(
             agentId,
             new RoleDialogModel(AgentRole.User, userMessage),
-            instruction: "#TEMPLATE#",
+            instruction: TemplateInstruction,
             templateName: templateName,
             files: files.Select(f => new InstructFileModel { FileName = f.FileName, FileUrl = f.FileUrl }).ToList());
 
