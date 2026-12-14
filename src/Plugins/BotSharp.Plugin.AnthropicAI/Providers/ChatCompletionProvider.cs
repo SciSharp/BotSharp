@@ -15,7 +15,7 @@ public class ChatCompletionProvider : IChatCompletion
     protected readonly AnthropicSettings _settings;
     protected readonly IServiceProvider _services;
     protected readonly ILogger _logger;
-    private readonly IConversationStateService _state;
+    protected readonly IConversationStateService _state;
 
     private List<string> renderedInstructions = [];
 
@@ -49,7 +49,7 @@ public class ChatCompletionProvider : IChatCompletion
         var response = await client.Messages.GetClaudeMessageAsync(parameters);
 
         RoleDialogModel responseMessage;
-        var text = response.FirstMessage?.Text ?? string.Empty;
+        var text = ProviderHelper.GetResponseText(response);
 
         if (response.StopReason == StopReason.ToolUse)
         {
@@ -129,7 +129,7 @@ public class ChatCompletionProvider : IChatCompletion
         var response = await client.Messages.GetClaudeMessageAsync(parameters);
 
         RoleDialogModel responseMessage;
-        var text = response.FirstMessage?.Text ?? string.Empty;
+        var text = ProviderHelper.GetResponseText(response);
 
         if (response.StopReason == StopReason.ToolUse)
         {
@@ -358,13 +358,10 @@ public class ChatCompletionProvider : IChatCompletion
         var allowMultiModal = settings != null && settings.MultiModal;
         renderedInstructions = [];
 
-        var parameters = new MessageParameters()
-        {
-            Model = _model,
-            Stream = useStream,
-            Tools = new List<Anthropic.SDK.Common.Tool>(),
-            Thinking = GetThinkingParams(settings)
-        };
+        var parameters = CreateMessageParameters(agent, settings);
+        parameters.Model = _model;
+        parameters.Stream = useStream;
+        parameters.Thinking = GetThinkingParams(settings);
 
         // Prepare instruction and functions
         var renderData = agentService.CollectRenderData(agent);
@@ -477,6 +474,8 @@ public class ChatCompletionProvider : IChatCompletion
     {
         _model = model;
     }
+
+    protected virtual MessageParameters CreateMessageParameters(Agent agent, LlmModelSetting? settings) => new();
 
     private ThinkingParameters? GetThinkingParams(LlmModelSetting? settings)
     {

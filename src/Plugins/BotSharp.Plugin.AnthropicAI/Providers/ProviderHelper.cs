@@ -14,6 +14,9 @@ public static class ProviderHelper
         return client;
     }
 
+    public static string GetResponseText(MessageResponse response)
+        => string.Concat((response.Content ?? []).OfType<TextContent>().Select(block => block.Text));
+
     public const string MaxTokensMessage = "AI response exceeded max output length";
 
     /// <summary>
