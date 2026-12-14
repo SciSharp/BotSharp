@@ -4,6 +4,7 @@ using BotSharp.Abstraction.Agents;
 using BotSharp.Abstraction.Agents.Enums;
 using BotSharp.Abstraction.Conversations.Enums;
 using BotSharp.Abstraction.Files.Models;
+using BotSharp.Abstraction.Infrastructures.Enums;
 using BotSharp.Abstraction.Instructs;
 using BotSharp.Abstraction.Messaging;
 using BotSharp.Abstraction.Models;
@@ -177,6 +178,13 @@ public class BotSharpAgentConversationDriver : IAgentConversationDriver
         // "#TEMPLATE#" makes the rendered template the system instruction and userMessage the user
         // message. Without it InstructService sends the template as the user message and drops
         // userMessage entirely, which is not how code that calls a template in production uses it.
+        // InstructModeController sets these states before Execute; instruct hooks read them to tell a
+        // template call apart (e.g. which template it is), so set them the same way here.
+        _conversations.States
+            .SetState(InstructStateConst.INSTRUCTION, "#TEMPLATE#", source: StateSource.External)
+            .SetState(InstructStateConst.INPUT_TEXT, userMessage, source: StateSource.External)
+            .SetState(InstructStateConst.TEMPLATE_NAME, templateName, source: StateSource.External);
+
         var result = await _instructs.Execute(
             agentId,
             new RoleDialogModel(AgentRole.User, userMessage),
