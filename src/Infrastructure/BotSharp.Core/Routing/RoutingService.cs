@@ -107,7 +107,9 @@ public partial class RoutingService : IRoutingService
             Disabled = false
         };
 
-        var agents = await db.GetAgents(filter);
+        // The repository returns agents in storage order, and refreshing one agent re-inserts it at the end.
+        // Sort by id so the router prompt lists agents in the same order whatever was refreshed.
+        var agents = (await db.GetAgents(filter)).OrderBy(x => x.Id, StringComparer.Ordinal);
         var routableAgents = agents.Where(x => x.Type == AgentType.Task || x.Type == AgentType.Planning || x.Type == AgentType.A2ARemote).Select(x => new RoutableAgent
         {
             AgentId = x.Id,
