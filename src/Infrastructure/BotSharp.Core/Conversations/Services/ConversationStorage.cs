@@ -10,6 +10,12 @@ public class ConversationStorage : IConversationStorage
     private readonly IServiceProvider _services;
     private readonly SemaphoreSlim _semaphore = new SemaphoreSlim(1, 1);
 
+    // User dialogs this scope (one request) has already stored. A hook may store a copy of the
+    // user's message and still let the round go on into routing, which stores the same message
+    // again; the second, identical copy is dropped. A dialog that shares the message id but says
+    // something else (a function speaking for the user) is still stored.
+    private readonly HashSet<string> _storedUserDialogs = [];
+
     public ConversationStorage(
         BotSharpOptions options,
         IServiceProvider services)
@@ -40,6 +46,11 @@ public class ConversationStorage : IConversationStorage
 
         foreach ( var dialog in dialogs)
         {
+            if (IsStoredUserDialog(conversationId, dialog))
+            {
+                continue;
+            }
+
             var element = BuildDialogElement(dialog);
             if (element != null)
             {
@@ -103,6 +114,24 @@ public class ConversationStorage : IConversationStorage
         }
 
         return results;
+    }
+
+    /// <summary>
+    /// True when this scope already stored a user dialog with the same message id, content and payload.
+    /// Otherwise records it and returns false.
+    /// </summary>
+    private bool IsStoredUserDialog(string conversationId, RoleDialogModel dialog)
+    {
+        if (dialog.Role != AgentRole.User || string.IsNullOrEmpty(dialog.MessageId))
+        {
+            return false;
+        }
+
+        var key = string.Join('\u001f', conversationId, dialog.MessageId, dialog.Content, dialog.Payload);
+        lock (_storedUserDialogs)
+        {
+            return !_storedUserDialogs.Add(key);
+        }
     }
 
     private DialogElement? BuildDialogElement(RoleDialogModel dialog)
