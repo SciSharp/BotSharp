@@ -14,7 +14,7 @@ public class ConversationStorage : IConversationStorage
     // user's message and still let the round go on into routing, which stores the same message
     // again; the second, identical copy is dropped. A dialog that shares the message id but says
     // something else (a function speaking for the user) is still stored.
-    private readonly HashSet<string> _storedUserDialogs = [];
+    private readonly HashSet<(string ConversationId, string MessageId, string? Content, string? Payload)> _storedUserDialogs = [];
 
     public ConversationStorage(
         BotSharpOptions options,
@@ -43,12 +43,23 @@ public class ConversationStorage : IConversationStorage
 
         var db = _services.GetRequiredService<IBotSharpRepository>();
         var dialogElements = new List<DialogElement>();
+        var recorded = new List<(string, string, string?, string?)>();
+        var skipped = false;
 
         foreach ( var dialog in dialogs)
         {
-            if (IsStoredUserDialog(conversationId, dialog))
+            if (dialog.Role == AgentRole.User && !string.IsNullOrEmpty(dialog.MessageId))
             {
-                continue;
+                var key = (conversationId, dialog.MessageId, dialog.Content, dialog.Payload);
+                lock (_storedUserDialogs)
+                {
+                    if (!_storedUserDialogs.Add(key))
+                    {
+                        skipped = true;
+                        continue;
+                    }
+                }
+                recorded.Add(key);
             }
 
             var element = BuildDialogElement(dialog);
@@ -58,7 +69,22 @@ public class ConversationStorage : IConversationStorage
             }
         }
 
-        await db.AppendConversationDialogs(conversationId, dialogElements);
+        // Nothing left once the copies are dropped: writing an empty batch would only bump the conversation's UpdatedTime.
+        if (skipped && dialogElements.Count == 0) return;
+
+        try
+        {
+            await db.AppendConversationDialogs(conversationId, dialogElements);
+        }
+        catch
+        {
+            // Not stored after all, so a retry in this scope must not be taken for a copy.
+            lock (_storedUserDialogs)
+            {
+                recorded.ForEach(key => _storedUserDialogs.Remove(key));
+            }
+            throw;
+        }
     }
 
     public async Task<List<RoleDialogModel>> GetDialogs(string conversationId, ConversationDialogFilter? filter = null)
@@ -114,24 +140,6 @@ public class ConversationStorage : IConversationStorage
         }
 
         return results;
-    }
-
-    /// <summary>
-    /// True when this scope already stored a user dialog with the same message id, content and payload.
-    /// Otherwise records it and returns false.
-    /// </summary>
-    private bool IsStoredUserDialog(string conversationId, RoleDialogModel dialog)
-    {
-        if (dialog.Role != AgentRole.User || string.IsNullOrEmpty(dialog.MessageId))
-        {
-            return false;
-        }
-
-        var key = string.Join('\u001f', conversationId, dialog.MessageId, dialog.Content, dialog.Payload);
-        lock (_storedUserDialogs)
-        {
-            return !_storedUserDialogs.Add(key);
-        }
     }
 
     private DialogElement? BuildDialogElement(RoleDialogModel dialog)

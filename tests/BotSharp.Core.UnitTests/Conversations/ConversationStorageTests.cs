@@ -20,13 +20,21 @@ public class ConversationStorageTests
     private const string MessageId = "msg-1";
 
     private readonly List<DialogElement> _stored = [];
+    private int _writes;
 
-    private ConversationStorage CreateStorage()
+    private ConversationStorage CreateStorage(bool failFirstWrite = false)
     {
         var db = new Mock<IBotSharpRepository>();
         db.Setup(x => x.AppendConversationDialogs(It.IsAny<string>(), It.IsAny<List<DialogElement>>()))
-            .Callback<string, List<DialogElement>>((_, dialogs) => _stored.AddRange(dialogs))
-            .Returns(Task.CompletedTask);
+            .Returns<string, List<DialogElement>>((_, dialogs) =>
+            {
+                if (_writes++ == 0 && failFirstWrite)
+                {
+                    throw new InvalidOperationException("database unavailable");
+                }
+                _stored.AddRange(dialogs);
+                return Task.CompletedTask;
+            });
 
         var services = new ServiceCollection()
             .AddSingleton(db.Object)
@@ -45,6 +53,30 @@ public class ConversationStorageTests
         var message = User("Air Conditioning/Heating - Other - Other", "The issue is regarding to \"Air Conditioning/Heating -> Other -> Other\" (problem code)");
 
         await storage.Append(ConversationId, RoleDialogModel.From(message));
+        await storage.Append(ConversationId, message);
+
+        Assert.Single(_stored);
+    }
+
+    [Fact]
+    public async Task DroppedCopy_DoesNotWriteToTheRepository()
+    {
+        var storage = CreateStorage();
+        var message = User("No", "No");
+
+        await storage.Append(ConversationId, message);
+        await storage.Append(ConversationId, message);
+
+        Assert.Equal(1, _writes);
+    }
+
+    [Fact]
+    public async Task UserDialogWhoseWriteFailed_IsStoredOnRetry()
+    {
+        var storage = CreateStorage(failFirstWrite: true);
+        var message = User("Yes", "Yes");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => storage.Append(ConversationId, message));
         await storage.Append(ConversationId, message);
 
         Assert.Single(_stored);
