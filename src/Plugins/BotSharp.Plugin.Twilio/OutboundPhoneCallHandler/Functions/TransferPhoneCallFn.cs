@@ -66,7 +66,7 @@ public class TransferPhoneCallFn : IFunctionCallback
             };
             // The model nearly always announces the transfer before calling, often not in the words of the argument:
             // any speech in that response counts, so it is not said twice
-            if (await twilio.TryRedirectAfterSpokenLineAsync(conversationId, line: null))
+            if (await twilio.TryRedirectAfterSpokenLineAsync(line: null))
             {
                 message.Content = string.Empty;
                 return true;

@@ -537,19 +537,13 @@ public class TwilioService
     private const int CallNotInProgressErrorCode = 21220;
 
     /// <summary>
-    /// How recently the model's speech must have been saved to belong to the response that called the function.
-    /// RealtimeHub saves it just before running that response's function calls; an earlier reply is seconds older.
-    /// </summary>
-    private static readonly TimeSpan SpokenInSameResponse = TimeSpan.FromSeconds(3);
-
-    /// <summary>
     /// For the pending hang-up or transfer on a realtime call: when the model already spoke in the response that called
-    /// the function (realtime models often say the line before the call), sends the redirect mark and returns true, so
-    /// the call goes ahead once that speech has played instead of the model saying the line again. The mark after that
-    /// speech went out before the function ran, so it is sent here. With <paramref name="line"/> the speech must
-    /// contain it; without, any speech counts.
+    /// the function, before the call (realtime models often say the line first), sends the redirect mark and returns
+    /// true, so the call goes ahead once that speech has played instead of the model saying the line again. The mark
+    /// after that speech went out before the function ran, so it is sent here. With <paramref name="line"/> the speech
+    /// must contain it; without, any speech counts.
     /// </summary>
-    public async Task<bool> TryRedirectAfterSpokenLineAsync(string conversationId, string? line)
+    public async Task<bool> TryRedirectAfterSpokenLineAsync(string? line)
     {
         // Read once: the stream swaps the field to null when it runs the redirect
         var pending = PendingRedirect;
@@ -559,14 +553,15 @@ public class TwilioService
             return false;
         }
 
-        var dialogs = await _services.GetRequiredService<IConversationStorage>().GetDialogs(conversationId);
-        var spoken = dialogs.LastOrDefault(x => x.Role == AgentRole.Assistant);
-        if (string.IsNullOrWhiteSpace(spoken?.Content) || spoken.CreatedAt < DateTime.UtcNow - SpokenInSameResponse)
+        // Only the speech the hub took from this same response: a provider that runs the call before it has the
+        // response's transcript leaves it empty, and the model is then asked to say the line
+        var spoken = conn.SpeechBeforeFunctionCall;
+        if (string.IsNullOrWhiteSpace(spoken))
         {
             return false;
         }
 
-        if (line != null && !NormalizeSpeech(spoken.Content).Contains(NormalizeSpeech(line)))
+        if (line != null && !NormalizeSpeech(spoken).Contains(NormalizeSpeech(line)))
         {
             return false;
         }

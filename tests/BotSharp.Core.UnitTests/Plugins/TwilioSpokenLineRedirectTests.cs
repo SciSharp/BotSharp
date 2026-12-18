@@ -1,6 +1,3 @@
-using BotSharp.Abstraction.Agents.Enums;
-using BotSharp.Abstraction.Conversations;
-using BotSharp.Abstraction.Conversations.Models;
 using BotSharp.Abstraction.Realtime;
 using BotSharp.Abstraction.Realtime.Models;
 using BotSharp.Plugin.Twilio.Models;
@@ -19,17 +16,17 @@ namespace BotSharp.Core.UnitTests.Plugins;
 /// </summary>
 public class TwilioSpokenLineRedirectTests
 {
-    private const string ConversationId = "conv-1";
-    private const string TransferLine = "Please hold on a moment while I connect you with one of our Affiliate Support Representatives.";
     private const string EndingLine = "Your work order B9912683 is all set. Have a great day!";
 
     private readonly List<string> _sent = [];
 
-    private TwilioService ServiceWith(params RoleDialogModel[] dialogs)
+    /// <param name="speech">What the hub took from the response that called the function, before the call</param>
+    private TwilioService ServiceWith(string speech)
     {
         var conn = new RealtimeHubConnection
         {
             StreamId = "stream-1",
+            SpeechBeforeFunctionCall = speech,
             SendEventToUser = data =>
             {
                 _sent.Add(data);
@@ -38,14 +35,9 @@ public class TwilioSpokenLineRedirectTests
         };
         var hub = new Mock<IRealtimeHub>();
         hub.SetupGet(x => x.HubConn).Returns(conn);
-        var storage = new Mock<IConversationStorage>();
-        storage.Setup(x => x.GetDialogs(ConversationId, null)).ReturnsAsync(dialogs.ToList());
 
-        var services = new ServiceCollection()
-            .AddSingleton(hub.Object)
-            .AddSingleton(storage.Object)
-            .BuildServiceProvider();
-        var twilio = new TwilioService(new TwilioSetting(), services, NullLogger<TwilioService>.Instance)
+        var services = new ServiceCollection().AddSingleton(hub.Object).BuildServiceProvider();
+        return new TwilioService(new TwilioSetting(), services, NullLogger<TwilioService>.Instance)
         {
             PendingRedirect = new PendingRedirect
             {
@@ -54,20 +46,14 @@ public class TwilioSpokenLineRedirectTests
                 SpeakBy = DateTime.UtcNow + PendingRedirect.SpeakTimeout
             }
         };
-        return twilio;
     }
-
-    private static RoleDialogModel Said(string role, string text, double secondsAgo = 0.1) =>
-        new(role, text) { CreatedAt = DateTime.UtcNow.AddSeconds(-secondsAgo) };
 
     [Fact]
     public async Task A_transfer_announced_in_other_words_is_not_said_again_and_waits_only_for_it_to_play()
     {
-        var twilio = ServiceWith(
-            Said(AgentRole.User, "Yes.", secondsAgo: 4),
-            Said(AgentRole.Assistant, "I'll connect you with an Affiliate Support Representative now."));
+        var twilio = ServiceWith("I'll connect you with an Affiliate Support Representative now.");
 
-        Assert.True(await twilio.TryRedirectAfterSpokenLineAsync(ConversationId, line: null));
+        Assert.True(await twilio.TryRedirectAfterSpokenLineAsync(line: null));
         Assert.Null(twilio.PendingRedirect!.SpeakBy);
         var mark = Assert.Single(_sent);
         Assert.Contains("\"event\":\"mark\"", mark);
@@ -76,23 +62,12 @@ public class TwilioSpokenLineRedirectTests
     }
 
     [Fact]
-    public async Task A_caller_transcript_saved_after_the_speech_does_not_hide_it()
+    public async Task A_call_handed_over_without_the_response_speech_leaves_the_line_for_the_model_to_say()
     {
-        var twilio = ServiceWith(
-            Said(AgentRole.Assistant, TransferLine, secondsAgo: 0.5),
-            Said(AgentRole.User, "Yes."));
+        // e.g. a provider that runs the tool call before it has the response's transcript
+        var twilio = ServiceWith(string.Empty);
 
-        Assert.True(await twilio.TryRedirectAfterSpokenLineAsync(ConversationId, line: null));
-    }
-
-    [Fact]
-    public async Task A_reply_from_an_earlier_turn_does_not_count_as_saying_the_line()
-    {
-        var twilio = ServiceWith(
-            Said(AgentRole.Assistant, "Would you like to connect with one of our Affiliate Support Representatives?", secondsAgo: 6),
-            Said(AgentRole.User, "Yes.", secondsAgo: 4));
-
-        Assert.False(await twilio.TryRedirectAfterSpokenLineAsync(ConversationId, line: null));
+        Assert.False(await twilio.TryRedirectAfterSpokenLineAsync(line: null));
         Assert.NotNull(twilio.PendingRedirect!.SpeakBy);
         Assert.Empty(_sent);
     }
@@ -100,17 +75,17 @@ public class TwilioSpokenLineRedirectTests
     [Fact]
     public async Task An_ending_line_said_with_other_casing_and_punctuation_counts_as_said()
     {
-        var twilio = ServiceWith(Said(AgentRole.Assistant, "Okay — your work order B9912683 is all set, have a great day"));
+        var twilio = ServiceWith("Okay — your work order B9912683 is all set, have a great day");
 
-        Assert.True(await twilio.TryRedirectAfterSpokenLineAsync(ConversationId, EndingLine));
+        Assert.True(await twilio.TryRedirectAfterSpokenLineAsync(EndingLine));
     }
 
     [Fact]
     public async Task An_ending_line_the_model_did_not_say_is_left_for_it_to_say()
     {
-        var twilio = ServiceWith(Said(AgentRole.Assistant, "Thank you! Have a great day!"));
+        var twilio = ServiceWith("Alright, I'll close things out now.");
 
-        Assert.False(await twilio.TryRedirectAfterSpokenLineAsync(ConversationId, EndingLine));
+        Assert.False(await twilio.TryRedirectAfterSpokenLineAsync(EndingLine));
         Assert.NotNull(twilio.PendingRedirect!.SpeakBy);
         Assert.Empty(_sent);
     }
@@ -118,10 +93,10 @@ public class TwilioSpokenLineRedirectTests
     [Fact]
     public async Task Nothing_is_sent_without_a_pending_redirect()
     {
-        var twilio = ServiceWith(Said(AgentRole.Assistant, TransferLine));
+        var twilio = ServiceWith("Please hold on a moment while I transfer the call.");
         twilio.PendingRedirect = null;
 
-        Assert.False(await twilio.TryRedirectAfterSpokenLineAsync(ConversationId, line: null));
+        Assert.False(await twilio.TryRedirectAfterSpokenLineAsync(line: null));
         Assert.Empty(_sent);
     }
 }

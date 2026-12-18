@@ -61,7 +61,7 @@ public class HangupPhoneCallFn : IFunctionCallback
             };
             // The model usually ends without saying the line, so only the line itself counts: details such as the
             // work order number in it must not be lost
-            if (await twilio.TryRedirectAfterSpokenLineAsync(conversationId, args.ResponseContent))
+            if (await twilio.TryRedirectAfterSpokenLineAsync(args.ResponseContent))
             {
                 message.Content = string.Empty;
                 return true;
