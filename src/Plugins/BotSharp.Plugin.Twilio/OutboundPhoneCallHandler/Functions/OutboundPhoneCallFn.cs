@@ -25,6 +25,8 @@ public class OutboundPhoneCallFn : IFunctionCallback
     // https://www.twilio.com/docs/api/errors/21216 - API: Call blocked by Twilio
     private static readonly HashSet<int> NotAllowedToCallErrorCodes = [21215, 21216];
 
+    public const string TwilioErrorCodeState = "twilio_error_code";
+
     private readonly IServiceProvider _services;
     private readonly ILogger<OutboundPhoneCallFn> _logger;
     private readonly BotSharpOptions _options;
@@ -130,6 +132,7 @@ public class OutboundPhoneCallFn : IFunctionCallback
         catch (ApiException ex) when (NotAllowedToCallErrorCodes.Contains(ex.Code))
         {
             _logger.LogWarning(ex, "Not allowed to call {PhoneNumber}", args.PhoneNumber);
+            states.SetState(TwilioErrorCodeState, ex.Code.ToString());
             message.Content = $"Not allowed to call {args.PhoneNumber}.";
             message.StopCompletion = true;
             return false;
