@@ -103,12 +103,15 @@ public class RealtimeHub : IRealtimeHub
             },
             onModelResponseDone: async messages =>
             {
+                // The speech of this response so far, for a function that must not repeat what was just said
+                var speech = new List<string>();
                 foreach (var message in messages)
                 {
                     // Invoke function
                     if (message.MessageType == MessageTypeName.FunctionCall &&
                         !string.IsNullOrEmpty(message.FunctionName))
                     {
+                        _conn.SpeechBeforeFunctionCall = string.Join(" ", speech);
                         if (message.FunctionName == "route_to_agent")
                         {
                             var instruction = JsonSerializer.Deserialize<FunctionCallFromLlm>(message.FunctionArgs, BotSharpOptions.defaultJsonOptions);
@@ -132,6 +135,7 @@ public class RealtimeHub : IRealtimeHub
                     else
                     {
                         // append output audio transcript to conversation
+                        speech.Add(message.Content);
                         dialogs.Add(message);
                         await storage.Append(_conn.ConversationId, message);
 

@@ -28,6 +28,12 @@ public class RealtimeHubConnection
     /// </summary>
     public Func<string, Task>? SendEventToUser { get; set; }
 
+    /// <summary>
+    /// What the model said in the response whose function call is running, before that call. Set by the hub just
+    /// before it invokes the call; empty when the provider hands over the call without the response's speech.
+    /// </summary>
+    public string SpeechBeforeFunctionCall { get; set; } = string.Empty;
+
     public void ResetResponseState()
     {
         LastAssistantItemId = null;
