@@ -1,5 +1,6 @@
 using BotSharp.Abstraction.Infrastructures.Attributes;
 using BotSharp.Abstraction.Roles;
+using BotSharp.Abstraction.Users.Enums;
 using BotSharp.Abstraction.Users.Settings;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Authentication.Cookies;
@@ -89,8 +90,15 @@ public class UserController : ControllerBase
 
     [AllowAnonymous]
     [HttpPost("/user")]
-    public async Task<UserViewModel> CreateUser(UserCreationModel user)
+    public async Task<ActionResult<UserViewModel>> CreateUser(UserCreationModel user)
     {
+        if (UserConstant.AdminRoles.Contains(user.Role, StringComparer.OrdinalIgnoreCase)
+            && !await CanAssignAdminRole())
+        {
+            return StatusCode(StatusCodes.Status403Forbidden,
+                "Only an administrator can create an account with an administrative role.");
+        }
+
         var createdUser = await _userService.CreateUser(user.ToUser());
         return UserViewModel.FromUser(createdUser);
     }
@@ -272,6 +280,27 @@ public class UserController : ControllerBase
 
 
     #region Private methods
+    private async Task<bool> CanAssignAdminRole()
+    {
+        if (!string.IsNullOrWhiteSpace(_user.Id))
+        {
+            var (isAdmin, _) = await _userService.IsAdminUser(_user.Id);
+            if (isAdmin)
+            {
+                return true;
+            }
+        }
+
+        // Preserve first-run setup: while no administrator exists yet, allow the
+        // first administrator account to be registered through POST /user.
+        var admins = await _userService.GetUsers(new UserFilter
+        {
+            Roles = UserConstant.AdminRoles,
+            Size = 1
+        });
+        return admins.Count == 0;
+    }
+
     private FileContentResult BuildFileResult(string file)
     {
         var fileStorage = _services.GetRequiredService<IFileStorageService>();
