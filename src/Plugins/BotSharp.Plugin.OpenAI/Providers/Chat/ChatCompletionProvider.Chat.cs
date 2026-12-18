@@ -786,43 +786,44 @@ public partial class ChatCompletionProvider
     /// Rebuilds the tool calls a streaming reply asked for.
     /// </summary>
     /// <remarks>
-    /// Arguments arrive chunked across updates and have to be accumulated, and the SDK's update
-    /// carries no index -- only a tool call id, which is present when a call opens. So an update
-    /// bearing a new id starts a call, and the fragments following it belong to that one.
-    /// Concatenating every fragment into a single string, as this did before, produced one
-    /// malformed argument blob as soon as the model asked for more than one tool at a time.
+    /// The SDK provides an index on every update, including fragments without an ID or name.
+    /// Keep each call's fragments together and return calls in index order.
     /// </remarks>
     internal static List<LlmToolCall> ReconstructToolCalls(List<StreamingChatToolCallUpdate> updates)
     {
-        var calls = new List<LlmToolCall>();
-        var args = new List<StringBuilder>();
+        var calls = new SortedDictionary<int, (LlmToolCall Call, StringBuilder Arguments)>();
 
         foreach (var update in updates)
         {
-            var opensCall = calls.Count == 0
-                || (!string.IsNullOrEmpty(update.ToolCallId) && calls[^1].Id != update.ToolCallId);
-
-            if (opensCall)
+            if (!calls.TryGetValue(update.Index, out var call))
             {
-                calls.Add(new LlmToolCall(update.ToolCallId, update.FunctionName, null));
-                args.Add(new StringBuilder());
+                call = (new LlmToolCall(), new StringBuilder());
+                calls.Add(update.Index, call);
             }
-            else if (string.IsNullOrEmpty(calls[^1].FunctionName))
+
+            if (string.IsNullOrEmpty(call.Call.Id) && !string.IsNullOrEmpty(update.ToolCallId))
             {
-                calls[^1].FunctionName = update.FunctionName;
+                call.Call.Id = update.ToolCallId;
+            }
+
+            if (string.IsNullOrEmpty(call.Call.FunctionName) && !string.IsNullOrEmpty(update.FunctionName))
+            {
+                call.Call.FunctionName = update.FunctionName;
             }
 
             if (update.FunctionArgumentsUpdate != null)
             {
-                args[^1].Append(update.FunctionArgumentsUpdate.ToString());
+                call.Arguments.Append(update.FunctionArgumentsUpdate.ToString());
             }
         }
 
-        for (var i = 0; i < calls.Count; i++)
+        var result = new List<LlmToolCall>(calls.Count);
+        foreach (var (call, arguments) in calls.Values)
         {
-            calls[i].FunctionArgs = args[i].ToString();
+            call.FunctionArgs = arguments.ToString();
+            result.Add(call);
         }
 
-        return calls;
+        return result;
     }
 }
