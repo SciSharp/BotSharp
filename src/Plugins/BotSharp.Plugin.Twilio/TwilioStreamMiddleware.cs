@@ -355,6 +355,8 @@ public class TwilioStreamMiddleware
         }
 
         await completer.InsertConversationItem(message);
-        await completer.TriggerModelInference($"Response based on the user input: {message.Content}");
+        // No response instructions: they replace the session instructions for this response, so the model would
+        // answer the keypad input without the agent's prompt. The digits are already in the conversation above.
+        await completer.TriggerModelInference();
     }
 }
