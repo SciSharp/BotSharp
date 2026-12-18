@@ -10,6 +10,11 @@ public class PendingRedirect
     /// </summary>
     public static readonly TimeSpan SpeakTimeout = TimeSpan.FromSeconds(10);
 
+    /// <summary>
+    /// The name of the mark sent after the line: Twilio returns it once the line has played
+    /// </summary>
+    public const string Mark = "redirect";
+
     public required string CallSid { get; init; }
     public required string Url { get; init; }
 

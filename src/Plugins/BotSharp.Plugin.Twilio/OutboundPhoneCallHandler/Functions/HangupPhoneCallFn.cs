@@ -59,6 +59,13 @@ public class HangupPhoneCallFn : IFunctionCallback
                 Url = processUrl,
                 SpeakBy = DateTime.UtcNow + PendingRedirect.SpeakTimeout
             };
+            // The model usually ends without saying the line, so only the line itself counts: details such as the
+            // work order number in it must not be lost
+            if (await twilio.TryRedirectAfterSpokenLineAsync(conversationId, args.ResponseContent))
+            {
+                message.Content = string.Empty;
+                return true;
+            }
             // Told plainly to say it now: an output holding only the line reads to the model as a call already ended.
             // No StopCompletion, so the realtime hook answers this output with a normal response.
             message.Content = $"Say this to the caller now: \"{args.ResponseContent}\"";

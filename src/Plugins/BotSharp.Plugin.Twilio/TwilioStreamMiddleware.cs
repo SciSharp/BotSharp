@@ -25,9 +25,6 @@ namespace BotSharp.Plugin.Twilio;
 /// </summary>
 public class TwilioStreamMiddleware
 {
-    // Name of the mark sent after the model's last line before a hang-up or transfer
-    private const string RedirectMark = "redirect";
-
     private readonly RequestDelegate _next;
     private readonly ILogger<TwilioStreamMiddleware> _logger;
 
@@ -136,7 +133,7 @@ public class TwilioStreamMiddleware
             var (eventType, data) = MapEvents(conn, twilio, receivedText, conversationId);
 
             // Hang up or transfer once the model's last line has played, or without it if its audio stops coming
-            if ((eventType == "mark" && data == RedirectMark) || twilio.PendingRedirect?.SpeakBy < DateTime.UtcNow)
+            if ((eventType == "mark" && data == PendingRedirect.Mark) || twilio.PendingRedirect?.SpeakBy < DateTime.UtcNow)
             {
                 var pending = Interlocked.Exchange(ref twilio.PendingRedirect, null);
                 if (pending != null)
@@ -293,7 +290,7 @@ public class TwilioStreamMiddleware
             {
                 @event = "mark",
                 streamSid = response.StreamSid,
-                mark = new { name = pending != null ? RedirectMark : "responsePart" }
+                mark = new { name = pending != null ? PendingRedirect.Mark : "responsePart" }
             });
         };
 

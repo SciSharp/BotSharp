@@ -64,6 +64,13 @@ public class TransferPhoneCallFn : IFunctionCallback
                 Url = processUrl,
                 SpeakBy = DateTime.UtcNow + PendingRedirect.SpeakTimeout
             };
+            // The model nearly always announces the transfer before calling, often not in the words of the argument:
+            // any speech in that response counts, so it is not said twice
+            if (await twilio.TryRedirectAfterSpokenLineAsync(conversationId, line: null))
+            {
+                message.Content = string.Empty;
+                return true;
+            }
             // Told plainly to say it now: an output holding only the line reads to the model as a call already ended.
             // No StopCompletion, so the realtime hook answers this output with a normal response.
             message.Content = $"Say this to the caller now: \"{args.TransitionMessage}\"";

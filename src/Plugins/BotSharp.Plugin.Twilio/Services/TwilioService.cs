@@ -7,6 +7,7 @@ using BotSharp.Core.Infrastructures;
 using BotSharp.Plugin.Twilio.Interfaces;
 using BotSharp.Plugin.Twilio.Models;
 using BotSharp.Plugin.Twilio.Models.Relay;
+using System.Text.RegularExpressions;
 using Twilio.Exceptions;
 using Twilio.Jwt.AccessToken;
 using CallResource = Twilio.Rest.Api.V2010.Account.CallResource;
@@ -534,6 +535,57 @@ public class TwilioService
     /// Twilio's "Call is not in-progress. Cannot redirect.",see https://www.twilio.com/docs/api/errors/21220
     /// </summary>
     private const int CallNotInProgressErrorCode = 21220;
+
+    /// <summary>
+    /// How recently the model's speech must have been saved to belong to the response that called the function.
+    /// RealtimeHub saves it just before running that response's function calls; an earlier reply is seconds older.
+    /// </summary>
+    private static readonly TimeSpan SpokenInSameResponse = TimeSpan.FromSeconds(3);
+
+    /// <summary>
+    /// For the pending hang-up or transfer on a realtime call: when the model already spoke in the response that called
+    /// the function (realtime models often say the line before the call), sends the redirect mark and returns true, so
+    /// the call goes ahead once that speech has played instead of the model saying the line again. The mark after that
+    /// speech went out before the function ran, so it is sent here. With <paramref name="line"/> the speech must
+    /// contain it; without, any speech counts.
+    /// </summary>
+    public async Task<bool> TryRedirectAfterSpokenLineAsync(string conversationId, string? line)
+    {
+        // Read once: the stream swaps the field to null when it runs the redirect
+        var pending = PendingRedirect;
+        var conn = _services.GetRequiredService<IRealtimeHub>().HubConn;
+        if (pending == null || conn?.SendEventToUser == null || string.IsNullOrEmpty(conn.StreamId))
+        {
+            return false;
+        }
+
+        var dialogs = await _services.GetRequiredService<IConversationStorage>().GetDialogs(conversationId);
+        var spoken = dialogs.LastOrDefault(x => x.Role == AgentRole.Assistant);
+        if (string.IsNullOrWhiteSpace(spoken?.Content) || spoken.CreatedAt < DateTime.UtcNow - SpokenInSameResponse)
+        {
+            return false;
+        }
+
+        if (line != null && !NormalizeSpeech(spoken.Content).Contains(NormalizeSpeech(line)))
+        {
+            return false;
+        }
+
+        // From now on the call only waits for the speech to play
+        pending.SpeakBy = null;
+        await conn.SendEventToUser(JsonSerializer.Serialize(new
+        {
+            @event = "mark",
+            streamSid = conn.StreamId,
+            mark = new { name = PendingRedirect.Mark }
+        }));
+        return true;
+    }
+
+    private static string NormalizeSpeech(string text)
+    {
+        return Regex.Replace(text.ToLowerInvariant(), @"[^\p{L}\p{N}]+", " ").Trim();
+    }
 
     /// <summary>
     /// Returns the file name of a speech saved by SaveSpeechAsync, whichever mode it was saved in.
