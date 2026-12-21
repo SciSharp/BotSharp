@@ -592,7 +592,7 @@ public partial class MongoRepository
         }
 
         foundTemplate.Content = template.Content;
-        // A patch that only sends content keeps the stored llm config, as the file repository does.
+        // A patch that only sends content keeps the stored llm config.
         if (template.LlmConfig != null)
         {
             foundTemplate.LlmConfig = AgentTemplateLlmConfigMongoModel.ToMongoModel(template.LlmConfig);

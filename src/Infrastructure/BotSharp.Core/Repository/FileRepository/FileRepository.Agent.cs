@@ -799,6 +799,12 @@ namespace BotSharp.Core.Repository
 
             await File.WriteAllTextAsync(foundTemplate, template.Content);
 
+            // A patch that only sends content keeps the stored llm config.
+            if (template.LlmConfig == null)
+            {
+                return true;
+            }
+
             // Update template config
             var (configs, configFile) = GetAgentTemplateConfigs(baseDir);
 
