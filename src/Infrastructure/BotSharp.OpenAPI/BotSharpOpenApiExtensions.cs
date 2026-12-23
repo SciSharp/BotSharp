@@ -256,11 +256,10 @@ public static class BotSharpOpenApiExtensions
 
         app.UseCors(policy);
 
-        app.UseSwagger();
-
         if (env.IsDevelopment())
         {
             IdentityModelEventSource.ShowPII = true;
+            app.UseSwagger();
             app.UseSwaggerUI();
             app.UseDeveloperExceptionPage();
         }
