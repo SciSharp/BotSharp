@@ -67,6 +67,13 @@ public partial class ConversationController : ControllerBase
         }
 
         filter.UserId = !isAdmin ? user.Id : filter.UserId;
+
+        // Without a start time the query can scan the whole collection, so default to one day
+        if (filter.StartTime == null && string.IsNullOrEmpty(filter.Id))
+        {
+            filter.StartTime = (filter.EndTime ?? DateTime.UtcNow).AddDays(-1);
+        }
+
         var conversations = await convService.GetConversations(filter);
         var agentService = _services.GetRequiredService<IAgentService>();
         var list = conversations.Items.Select(x => ConversationViewModel.FromSession(x)).ToList();
