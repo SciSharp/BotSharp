@@ -68,10 +68,10 @@ public partial class ConversationController : ControllerBase
 
         filter.UserId = !isAdmin ? user.Id : filter.UserId;
 
-        // Without a start time the query can scan the whole collection, so default to one day
+        // Without a start time the query can scan the whole collection, so default to the last 12 hours
         if (filter.StartTime == null && string.IsNullOrEmpty(filter.Id))
         {
-            filter.StartTime = (filter.EndTime ?? DateTime.UtcNow).AddDays(-1);
+            filter.StartTime = (filter.EndTime ?? DateTime.UtcNow).AddHours(-12);
         }
 
         var conversations = await convService.GetConversations(filter);
