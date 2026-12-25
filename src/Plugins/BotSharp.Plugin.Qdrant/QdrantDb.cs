@@ -8,6 +8,7 @@ using Microsoft.Extensions.Logging;
 using Qdrant.Client;
 using Qdrant.Client.Grpc;
 using System.Collections;
+using System.Globalization;
 using System.Net.Http;
 using System.Net.Mime;
 using System.Text.Json;
@@ -253,10 +254,10 @@ public class QdrantDb : IVectorDb
                     case VectorPayloadDataType.Boolean when bool.TryParse(value, out var boolVal):
                         point.Payload[item.Key] = boolVal;
                         break;
-                    case VectorPayloadDataType.Integer when long.TryParse(value, out var longVal):
+                    case VectorPayloadDataType.Integer when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longVal):
                         point.Payload[item.Key] = longVal;
                         break;
-                    case VectorPayloadDataType.Double when double.TryParse(value, out var doubleVal):
+                    case VectorPayloadDataType.Double when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleVal):
                         point.Payload[item.Key] = doubleVal;
                         break;
                     case VectorPayloadDataType.Datetime when DateTime.TryParse(value, out var dt):
@@ -698,7 +699,7 @@ public class QdrantDb : IVectorDb
             fieldCondition.Match = new Match { Boolean = boolVal };
         }
         else if (match.DataType == VectorPayloadDataType.Integer
-            && long.TryParse(match.Value, out var longVal))
+            && long.TryParse(match.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longVal))
         {
             fieldCondition.Match = new Match { Integer = longVal };
         }
@@ -773,7 +774,7 @@ public class QdrantDb : IVectorDb
 
             foreach (var condition in range.Conditions)
             {
-                if (!double.TryParse(condition.Value, out var doubleVal))
+                if (!double.TryParse(condition.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleVal))
                 {
                     continue;
                 }
