@@ -345,6 +345,12 @@ public partial class MongoRepository
             logFilters.Add(logBuilder.Gte(x => x.CreatedTime, DateTime.UtcNow.Date));
         }
 
+        // Added after the default range: a user's own logs still need it, UserId has no index
+        if (!filter.UserIds.IsNullOrEmpty())
+        {
+            logFilters.Add(logBuilder.In(x => x.UserId, filter.UserIds));
+        }
+
         var filterDef = logBuilder.And(logFilters);
         var sortDef = Builders<InstructionLogDocument>.Sort.Descending(x => x.CreatedTime);
 
