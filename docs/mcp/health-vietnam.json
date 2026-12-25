@@ -1,0 +1,24 @@
+{
+  "MCP": {
+    "Enabled": true,
+    "McpClientOptions": {
+      "ClientInfo": {
+        "Name": "BotSharp",
+        "Version": "5.2.0"
+      }
+    },
+    "McpServerConfigs": [
+      {
+        "Id": "health-vietnam",
+        "Name": "Health Vietnam",
+        "Enabled": true,
+        "HttpConfig": {
+          "EndPoint": "https://healthvietnam.com/mcp",
+          "AdditionalHeaders": {
+            "User-Agent": "BotSharp/5.2.0"
+          }
+        }
+      }
+    ]
+  }
+}
