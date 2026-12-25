@@ -201,6 +201,7 @@ public class UserController : ControllerBase
         return await _userService.ModifyUserPhone(phone, regionCode);
     }
 
+    [BotSharpAuth]
     [HttpPost("/user/update/isdisable")]
     public async Task<bool> UpdateUsersIsDisable([FromQuery] List<string> userIds, [FromQuery] bool isDisable)
     {
@@ -208,6 +209,7 @@ public class UserController : ControllerBase
     }
 
     #region User management
+    [BotSharpAuth]
     [HttpPost("/users")]
     public async Task<PagedItems<UserViewModel>> GetUsers([FromBody] UserFilter filter)
     {
