@@ -263,7 +263,7 @@ public partial class MongoRepository
         }
 
         var logBuilder = Builders<InstructionLogDocument>.Filter;
-        var logFilters = new List<FilterDefinition<InstructionLogDocument>>() { logBuilder.Empty };
+        var logFilters = new List<FilterDefinition<InstructionLogDocument>>();
 
         // Filter logs
         if (!filter.AgentIds.IsNullOrEmpty())
@@ -340,7 +340,7 @@ public partial class MongoRepository
         }
 
         // Without any condition the count scans the whole collection, so default to today (UTC)
-        if (logFilters.Count == 1)
+        if (logFilters.Count == 0)
         {
             logFilters.Add(logBuilder.Gte(x => x.CreatedTime, DateTime.UtcNow.Date));
         }
