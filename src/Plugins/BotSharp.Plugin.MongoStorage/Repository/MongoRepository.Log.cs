@@ -339,6 +339,12 @@ public partial class MongoRepository
             }
         }
 
+        // Without any condition the count scans the whole collection, so default to today (UTC)
+        if (logFilters.Count == 1)
+        {
+            logFilters.Add(logBuilder.Gte(x => x.CreatedTime, DateTime.UtcNow.Date));
+        }
+
         var filterDef = logBuilder.And(logFilters);
         var sortDef = Builders<InstructionLogDocument>.Sort.Descending(x => x.CreatedTime);
 
