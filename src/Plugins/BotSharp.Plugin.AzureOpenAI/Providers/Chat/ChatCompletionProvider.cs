@@ -3,12 +3,14 @@ using BotSharp.Abstraction.Infrastructures.Enums;
 using BotSharp.Abstraction.Conversations.Enums;
 using BotSharp.Abstraction.Utilities;
 using BotSharp.Abstraction.Files.Utilities;
+using BotSharp.Abstraction.Functions.Models;
 using BotSharp.Abstraction.Hooks;
 using BotSharp.Abstraction.MessageHub.Models;
 using BotSharp.Core.Infrastructures.Streams;
 using BotSharp.Core.MessageHub;
 using OpenAI.Chat;
 using System.ClientModel;
+using System.Text;
 
 namespace BotSharp.Plugin.AzureOpenAI.Providers.Chat;
 
@@ -326,23 +328,24 @@ public class ChatCompletionProvider : IChatCompletion
 
                 if (choice.FinishReason == ChatFinishReason.ToolCalls || choice.FinishReason == ChatFinishReason.FunctionCall)
                 {
-                    var meta = toolCalls.FirstOrDefault(x => !string.IsNullOrEmpty(x.FunctionName));
-                    var functionName = meta?.FunctionName;
-                    var toolCallId = meta?.ToolCallId;
-                    var args = toolCalls.Where(x => x.FunctionArgumentsUpdate != null).Select(x => x.FunctionArgumentsUpdate.ToString()).ToList();
-                    var functionArgument = string.Join(string.Empty, args);
+                    var calls = ReconstructToolCalls(toolCalls);
+                    var first = calls.FirstOrDefault();
 
 #if DEBUG
-                    _logger.LogCritical($"Tool Call (id: {toolCallId}) => {functionName}({functionArgument})");
+                    foreach (var call in calls)
+                    {
+                        _logger.LogDebug($"Tool Call (id: {call.Id}) => {call.FunctionName}({call.FunctionArgs})");
+                    }
 #endif
 
                     responseMessage = new RoleDialogModel(AgentRole.Function, string.Empty)
                     {
                         CurrentAgentId = agent.Id,
                         MessageId = messageId,
-                        ToolCallId = toolCallId,
-                        FunctionName = functionName,
-                        FunctionArgs = functionArgument
+                        ToolCallId = first?.Id,
+                        FunctionName = first?.FunctionName,
+                        FunctionArgs = first?.FunctionArgs ?? string.Empty,
+                        ToolCalls = calls
                     };
                 }
                 else if (choice.FinishReason.HasValue)
@@ -694,5 +697,50 @@ public class ChatCompletionProvider : IChatCompletion
     public void SetModelName(string model)
     {
         _model = model;
+    }
+
+    /// <summary>
+    /// Rebuilds the tool calls a streaming reply asked for.
+    /// </summary>
+    /// <remarks>
+    /// The SDK provides an index on every update, including fragments without an ID or name.
+    /// Keep each call's fragments together and return calls in index order.
+    /// </remarks>
+    internal static List<LlmToolCall> ReconstructToolCalls(List<StreamingChatToolCallUpdate> updates)
+    {
+        var calls = new SortedDictionary<int, (LlmToolCall Call, StringBuilder Arguments)>();
+
+        foreach (var update in updates)
+        {
+            if (!calls.TryGetValue(update.Index, out var call))
+            {
+                call = (new LlmToolCall(), new StringBuilder());
+                calls.Add(update.Index, call);
+            }
+
+            if (string.IsNullOrEmpty(call.Call.Id) && !string.IsNullOrEmpty(update.ToolCallId))
+            {
+                call.Call.Id = update.ToolCallId;
+            }
+
+            if (string.IsNullOrEmpty(call.Call.FunctionName) && !string.IsNullOrEmpty(update.FunctionName))
+            {
+                call.Call.FunctionName = update.FunctionName;
+            }
+
+            if (update.FunctionArgumentsUpdate != null)
+            {
+                call.Arguments.Append(update.FunctionArgumentsUpdate.ToString());
+            }
+        }
+
+        var result = new List<LlmToolCall>(calls.Count);
+        foreach (var (call, arguments) in calls.Values)
+        {
+            call.FunctionArgs = arguments.ToString();
+            result.Add(call);
+        }
+
+        return result;
     }
 }
