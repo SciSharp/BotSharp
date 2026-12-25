@@ -339,10 +339,10 @@ public partial class MongoRepository
             }
         }
 
-        // Without any condition the count scans the whole collection, so default to today (UTC)
+        // Without any condition the count scans the whole collection, so default to the last 12 hours
         if (logFilters.Count == 0)
         {
-            logFilters.Add(logBuilder.Gte(x => x.CreatedTime, DateTime.UtcNow.Date));
+            logFilters.Add(logBuilder.Gte(x => x.CreatedTime, DateTime.UtcNow.AddHours(-12)));
         }
 
         // Added after the default range: a user's own logs still need it, UserId has no index
