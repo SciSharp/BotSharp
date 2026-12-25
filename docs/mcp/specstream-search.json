@@ -1,0 +1,25 @@
+{
+  "MCP": {
+    "Enabled": true,
+    "McpClientOptions": {
+      "ClientInfo": {
+        "Name": "BotSharp",
+        "Version": "5.2.0"
+      }
+    },
+    "McpServerConfigs": [
+      {
+        "Id": "specstream-search",
+        "Name": "SpecStream Search",
+        "Enabled": true,
+        "HttpConfig": {
+          "EndPoint": "https://api.specstream.ai/mcp?tools=search",
+          "AdditionalHeaders": {
+            "Authorization": "Bearer YOUR_SPECSTREAM_API_KEY",
+            "User-Agent": "BotSharp/5.2.0"
+          }
+        }
+      }
+    ]
+  }
+}

@@ -102,6 +102,7 @@ The main documentation for the site is organized into the following sections:
 
    mcp/parallel-search
    mcp/sem
+   mcp/specstream-search
 
 .. _llamasharp:
 
