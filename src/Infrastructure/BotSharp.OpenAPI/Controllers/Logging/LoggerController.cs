@@ -60,6 +60,15 @@ public class LoggerController : ControllerBase
     [HttpGet("/logger/instruction/log")]
     public async Task<PagedItems<InstructionLogViewModel>> GetInstructionLogs([FromQuery] InstructLogFilter request)
     {
+        // Without a start time MongoDB can scan the whole collection, so default to the last 12 hours.
+        // The file repository still reads every log file.
+        if (request.StartTime == null)
+        {
+            var endTime = request.EndTime ?? DateTime.UtcNow;
+            // An end time close to DateTime.MinValue would underflow
+            request.StartTime = endTime > DateTime.MinValue.AddHours(12) ? endTime.AddHours(-12) : DateTime.MinValue;
+        }
+
         var logging = _services.GetRequiredService<ILoggerService>();
         var logs = await logging.GetInstructionLogs(request);
 

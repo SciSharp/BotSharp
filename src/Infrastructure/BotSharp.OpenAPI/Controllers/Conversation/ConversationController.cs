@@ -67,6 +67,16 @@ public partial class ConversationController : ControllerBase
         }
 
         filter.UserId = !isAdmin ? user.Id : filter.UserId;
+
+        // Without a start time MongoDB can scan the whole collection, so default to the last 12 hours.
+        // The file repository still reads every conversation file.
+        if (filter.StartTime == null && string.IsNullOrEmpty(filter.Id))
+        {
+            var endTime = filter.EndTime ?? DateTime.UtcNow;
+            // An end time close to DateTime.MinValue would underflow
+            filter.StartTime = endTime > DateTime.MinValue.AddHours(12) ? endTime.AddHours(-12) : DateTime.MinValue;
+        }
+
         var conversations = await convService.GetConversations(filter);
         var agentService = _services.GetRequiredService<IAgentService>();
         var list = conversations.Items.Select(x => ConversationViewModel.FromSession(x)).ToList();
