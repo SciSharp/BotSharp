@@ -21,7 +21,7 @@ public class MyPlugin : IBotSharpPlugin
 }
 ```
 
-Add a new class inherts from `AgentHookBase` abstract class which has interface of `IAgentHook`.
+Add a new class inherits from `AgentHookBase` abstract class which has interface of `IAgentHook`.
 ```csharp
 public class MyAgentHook : AgentHookBase
 {
