@@ -6,6 +6,8 @@ As a Bot construction framework, the most basic step is to integrate the user au
 ### Create a user account
 Use the [Account Creation](https://www.postman.com/orange-flare-634868/workspace/botsharp/request/1346299-1b868c08-c6ac-48a5-94ab-93f6f080c085) API in BotSharp to create the first platform user.
 
+The first administrator account can be created this way while no administrator exists yet. Once an administrator exists, the `admin` and `root` roles can only be assigned by an authenticated administrator; public registration requests for those roles are rejected with `403 Forbidden`.
+
 ![Alt text](assets/account-creation.png)
 
 ## Get access token
