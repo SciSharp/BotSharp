@@ -4,6 +4,7 @@ using ChromaDB.Client;
 using ChromaDB.Client.Models;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
+using System.Globalization;
 using System.Net.Http;
 
 namespace BotSharp.Plugin.Chroma;
@@ -220,10 +221,10 @@ public class ChromaDb : IVectorDb
                     case VectorPayloadDataType.Boolean when bool.TryParse(value, out var boolVal):
                         metadata[item.Key] = boolVal;
                         break;
-                    case VectorPayloadDataType.Integer when long.TryParse(value, out var longVal):
+                    case VectorPayloadDataType.Integer when long.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longVal):
                         metadata[item.Key] = longVal;
                         break;
-                    case VectorPayloadDataType.Double when double.TryParse(value, out var doubleVal):
+                    case VectorPayloadDataType.Double when double.TryParse(value, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleVal):
                         metadata[item.Key] = doubleVal;
                         break;
                     case VectorPayloadDataType.Datetime when DateTime.TryParse(value, out var dt):
@@ -496,12 +497,12 @@ public class ChromaDb : IVectorDb
             value = boolVal;
         }
         else if (match.DataType == VectorPayloadDataType.Integer
-            && long.TryParse(match.Value, out var longVal))
+            && long.TryParse(match.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longVal))
         {
             value = longVal;
         }
         else if (match.DataType == VectorPayloadDataType.Double
-            && double.TryParse(match.Value, out var doubleVal))
+            && double.TryParse(match.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleVal))
         {
             value = doubleVal;
         }
@@ -532,11 +533,11 @@ public class ChromaDb : IVectorDb
             // An integer value stays an integer: Chroma Cloud does not compare a float with integer values
             object value;
             if (range.DataType == VectorPayloadDataType.Integer
-                && long.TryParse(condition.Value, out var longVal))
+                && long.TryParse(condition.Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var longVal))
             {
                 value = longVal;
             }
-            else if (double.TryParse(condition.Value, out var doubleVal))
+            else if (double.TryParse(condition.Value, NumberStyles.Float, CultureInfo.InvariantCulture, out var doubleVal))
             {
                 value = doubleVal;
             }

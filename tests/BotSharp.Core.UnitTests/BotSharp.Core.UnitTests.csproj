@@ -55,6 +55,9 @@
     <ProjectReference Include="..\..\src\Plugins\BotSharp.Plugin.GoogleAI\BotSharp.Plugin.GoogleAI.csproj" />
     <!-- For ConversationRelayKeptLinesTests: the history must show every line the caller heard on a relay call. -->
     <ProjectReference Include="..\..\src\Plugins\BotSharp.Plugin.Twilio\BotSharp.Plugin.Twilio.csproj" />
+    <!-- For VectorFilterCultureTests: numeric and datetime filter values are protocol text and must not follow the host culture. -->
+    <ProjectReference Include="..\..\src\Plugins\BotSharp.Plugin.Qdrant\BotSharp.Plugin.Qdrant.csproj" />
+    <ProjectReference Include="..\..\src\Plugins\BotSharp.Plugin.Chroma\BotSharp.Plugin.Chroma.csproj" />
   </ItemGroup>
 
 </Project>
