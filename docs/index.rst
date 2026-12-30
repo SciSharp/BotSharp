@@ -100,6 +100,7 @@ The main documentation for the site is organized into the following sections:
    :maxdepth: 2
    :caption: MCP
 
+   mcp/health-vietnam
    mcp/parallel-search
    mcp/sem
 
