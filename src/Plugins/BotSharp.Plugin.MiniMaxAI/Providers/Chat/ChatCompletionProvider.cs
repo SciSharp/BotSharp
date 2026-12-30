@@ -3,7 +3,7 @@ using OpenAI.Chat;
 
 namespace BotSharp.Plugin.MiniMaxAI.Providers.Chat;
 
-#pragma warning disable SCME0001
+#pragma warning disable SCME0001, OPENAI001
 
 public class ChatCompletionProvider : global::BotSharp.Plugin.OpenAI.Providers.Chat.ChatCompletionProvider
 {
@@ -31,6 +31,13 @@ public class ChatCompletionProvider : global::BotSharp.Plugin.OpenAI.Providers.C
         {
             var thinking = JsonSerializer.SerializeToUtf8Bytes(new { type = thinkingType });
             options.Patch.Set("$.thinking"u8, BinaryData.FromBytes(thinking));
+        }
+
+        if (options.ReasoningEffortLevel is { } requested &&
+            parameters?.TryGetValue("EffortLevel", out var parameter) == true)
+        {
+            var effort = LlmUtility.VerifyModelParameter(requested.ToString(), parameter.Default, parameter.Options);
+            options.ReasoningEffortLevel = string.IsNullOrEmpty(effort) ? null : new ChatReasoningEffortLevel(effort);
         }
 
         var serviceTiers = settings?.Cost?.TextTokenCostTiers?
