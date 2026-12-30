@@ -66,6 +66,6 @@ public interface IMembaseApi
 
     #region Procedure
     [Post("/graph/{graphId}/procedures/{procedureName}/execute")]
-    Task<ProcedureExecuteResponse> ExecuteProcedureAsync(string graphId, string procedureName, [Body] ProcedureExecuteRequest? request = null);
+    Task<ProcedureExecuteResponse> ExecuteProcedureAsync(string graphId, string procedureName, [Body] ProcedureExecuteRequest? request = null, CancellationToken cancellationToken = default);
     #endregion
 }
